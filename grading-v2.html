@@ -215,6 +215,26 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .q-note{font-size:11px;color:var(--t2);margin-top:4px;line-height:1.5;
   padding-left:31px}
 
+/* ── 앱 내 촬영 ── */
+.cam-wrap{position:relative;background:#000;border-radius:var(--rl);overflow:hidden}
+#camVideo{display:block;width:100%;max-height:62vh;object-fit:contain;background:#000}
+#camFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+#camFlash.on{animation:camflash .25s ease-out}
+@keyframes camflash{from{opacity:.7}to{opacity:0}}
+.cam-strip{display:flex;gap:6px;overflow-x:auto;min-height:64px}
+.cam-thumb{position:relative;flex:0 0 56px;height:64px;padding:0;border:1px solid var(--bm);
+  border-radius:8px;overflow:hidden;background:var(--b2);color:var(--t2);display:flex;align-items:center;justify-content:center}
+.cam-thumb img{width:100%;height:100%;object-fit:cover}
+.cam-thumb span{position:absolute;bottom:2px;left:3px;font-size:9px;font-family:var(--m);color:#fff;
+  background:rgba(0,0,0,.6);padding:1px 4px;border-radius:6px}
+.cam-hint{font-size:10px;color:var(--t2);text-align:center;margin-top:-6px}
+.cam-bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
+.cam-bar .badge{justify-self:start}
+.cam-bar .btn{justify-self:end}
+.cam-shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:6px solid var(--b3);
+  box-shadow:0 0 0 3px #fff}
+.cam-shutter:active{transform:scale(.94)}
+
 /* ── 재확인 ── */
 .rv-acts{display:flex;gap:6px;margin-top:8px;padding-left:31px}
 .rv-btn{padding:5px 11px;border-radius:12px;font-size:11px;font-weight:700;
@@ -648,7 +668,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
       <input type="file" id="photoInputCamera" accept="image/*" multiple capture="environment" style="display:none" onchange="onPhotoSelect(event, 'answer')">
       <input type="file" id="photoInputGallery" accept="image/*" multiple style="display:none" onchange="onPhotoSelect(event, 'answer')">
       <div class="row">
-        <button class="btn btn-o" onclick="document.getElementById('photoInputCamera').click()">
+        <button class="btn btn-o" onclick="openCamera()">
           <span style="font-size:18px">📷</span> 사진 촬영
         </button>
         <button class="btn btn-o" onclick="document.getElementById('photoInputGallery').click()">
@@ -735,6 +755,21 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
   <div class="row">
     <button class="btn btn-o" onclick="goHome()">홈으로</button>
     <button class="btn btn-g" id="btnSaveResult" onclick="saveResult()">✓ 저장</button>
+  </div>
+</div>
+
+<!-- ══ SCREEN: CAMERA (앱 내 연속 촬영) ══ -->
+<div class="screen" id="scrCamera">
+  <div class="cam-wrap">
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div id="camFlash"></div>
+  </div>
+  <div class="cam-strip" id="camStrip"></div>
+  <div class="cam-hint">썸네일을 탭하면 삭제돼요</div>
+  <div class="cam-bar">
+    <div class="badge" id="camCount">0 / 8</div>
+    <button class="cam-shutter" onclick="camShoot()" aria-label="촬영"></button>
+    <button class="btn btn-g btn-sm" onclick="camDone()">완료</button>
   </div>
 </div>
 
@@ -1315,6 +1350,8 @@ function navRestore(st) {
 const SCREEN_FALLBACK = {};
 // 헤더 ←가 Home 대신 직전 화면으로 가는 화면들
 const SCREEN_BACK_TO_PREV = new Set(['History', 'HistoryDetail']);
+// 화면을 벗어날 때 정리할 것 (예: 카메라 스트림)
+const SCREEN_LEAVE = {};
 
 function onPopState(e) {
   if (navSkipPop > 0) {
@@ -1356,6 +1393,7 @@ function showScreen(name, fromHistory) {
   else navStack[navDepth] = name;
   state.prevScreen = state.screen;
   state.screen = name;
+  if (state.prevScreen !== name && SCREEN_LEAVE[state.prevScreen]) SCREEN_LEAVE[state.prevScreen]();
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById('scr' + name).classList.add('active');
   // 헤더 뒤로가기 버튼
@@ -1363,7 +1401,7 @@ function showScreen(name, fromHistory) {
   document.getElementById('btnSettings').classList.toggle('active', name === 'Admin');
   // 헤더 타이틀
   const titles = {Home:'채점 앱', Admin:'관리 모드', New:'새 채점', Result:'채점 결과',
-                  History:'채점 기록', HistoryDetail:'기록 상세'};
+                  History:'채점 기록', HistoryDetail:'기록 상세', Camera:'촬영'};
   document.getElementById('hdrTitle').textContent = titles[name] || '채점 앱';
   window.scrollTo(0, 0);
 }
@@ -2324,10 +2362,17 @@ function fmtMB(bytes) {
 
 let photoBusy = 0;
 
-async function onPhotoSelect(ev, kind) {
+function onPhotoSelect(ev, kind) {
   const files = Array.from(ev.target.files || []);
   ev.target.value = '';
-  if (!files.length) return;
+  return addPhotoFiles(files, kind);
+}
+
+// 사진 추가 공통 (갤러리·기본 카메라·앱 내 촬영 모두 여기로) → 리사이즈 → state
+// 호출이 겹쳐도 순서대로 처리되도록 줄을 세운다
+let photoQueue = Promise.resolve();
+function addPhotoFiles(files, kind = 'answer') {
+  if (!files.length) return photoQueue;
   const bucket = 'photos';
   const max = 8;
   if (state.grading[bucket].length + photoBusy + files.length > max) {
@@ -2336,6 +2381,12 @@ async function onPhotoSelect(ev, kind) {
   }
   photoBusy += files.length;
   renderPhotoGrid(kind);
+  photoQueue = photoQueue.then(() => processPhotoFiles(files, kind));
+  return photoQueue;
+}
+
+async function processPhotoFiles(files, kind) {
+  const bucket = 'photos';
   // 순차 처리: 선택 순서 유지 + 폰 메모리 피크 억제
   for (const file of files) {
     try {
@@ -2355,6 +2406,108 @@ async function onPhotoSelect(ev, kind) {
   }
 }
 
+// ══════════════════════════════════════════════════════════════
+// 앱 안에서 연속 촬영 (getUserMedia)
+//  · 찍은 사진은 addPhotoFiles → 기존 리사이즈 파이프라인
+//  · 권한 거부/미지원 → 기존 <input capture> 방식으로 폴백
+//  · 화면을 벗어나면 스트림 정지 (배터리)
+// ══════════════════════════════════════════════════════════════
+let camStream = null;
+let camFallback = false;   // 한 번 실패하면 이번 세션은 기본 카메라 앱 사용
+
+function useNativeCamera() {
+  document.getElementById('photoInputCamera').click();
+}
+
+function startCamStream() {
+  return navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'environment', width: { ideal: 2000 } },
+    audio: false,
+  });
+}
+
+async function openCamera() {
+  if (state.grading.photos.length + photoBusy >= 8) { showToast('최대 8장까지 올릴 수 있어요', 'err'); return; }
+  if (camFallback || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    useNativeCamera();
+    return;
+  }
+  let stream;
+  try {
+    stream = await startCamStream();
+  } catch (e) {
+    console.warn('[camera]', e);
+    camFallback = true;
+    showToast('카메라를 열 수 없어 기본 카메라 앱으로 찍어요', 'err');
+    useNativeCamera();   // 브라우저가 막으면 [사진 촬영]을 한 번 더 누르면 바로 열린다
+    return;
+  }
+  if (state.screen !== 'New') { stream.getTracks().forEach(t => t.stop()); return; }  // 권한 창 사이에 화면 이동
+  camStream = stream;
+  showScreen('Camera');
+  attachCamStream();
+  renderCamStrip();
+}
+
+function attachCamStream() {
+  const v = document.getElementById('camVideo');
+  v.srcObject = camStream;
+  const p = v.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
+function stopCamera() {
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  camStream = null;
+  const v = document.getElementById('camVideo');
+  if (v) v.srcObject = null;
+}
+
+function camShoot() {
+  const v = document.getElementById('camVideo');
+  if (!camStream || !v.videoWidth) return;
+  if (state.grading.photos.length + photoBusy >= 8) { showToast('최대 8장까지 올릴 수 있어요', 'err'); return; }
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const fl = document.getElementById('camFlash');
+  fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on');
+  c.toBlob(blob => {
+    c.width = c.height = 0;
+    if (!blob) { showToast('촬영에 실패했어요', 'err'); return; }
+    const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    addPhotoFiles([file], 'answer');
+  }, 'image/jpeg', 0.92);
+}
+
+function camDone() { goBack(); }
+
+function renderCamStrip() {
+  const strip = document.getElementById('camStrip');
+  if (!strip) return;
+  const arr = state.grading.photos;
+  strip.innerHTML = arr.map((p, i) => `
+    <button class="cam-thumb" onclick="removePhoto('answer','${p.id}')" title="탭하면 삭제">
+      <img src="${p.dataUrl}" alt=""><span>${i + 1}</span>
+    </button>`).join('') + (photoBusy > 0 ? `<div class="cam-thumb busy">…</div>` : '');
+  document.getElementById('camCount').textContent = `${arr.length} / 8`;
+}
+
+// 촬영 화면을 벗어나면 카메라 정지 / 앱이 백그라운드로 가도 정지, 돌아오면 다시 켠다
+SCREEN_LEAVE.Camera = stopCamera;
+SCREEN_FALLBACK.Camera = () => (camStream ? null : 'New');
+SCREEN_BACK_TO_PREV.add('Camera');
+document.addEventListener('visibilitychange', async () => {
+  if (state.screen !== 'Camera') return;
+  if (document.hidden) { stopCamera(); return; }
+  try {
+    const st = await startCamStream();
+    if (state.screen !== 'Camera' || document.hidden) { st.getTracks().forEach(t => t.stop()); return; }
+    camStream = st;
+    attachCamStream();
+  } catch (e) { goBack(); }
+});
+
 function renderPhotoGrid(kind) {
   const bucket = 'photos';
   const gridId = 'photoGrid';
@@ -2369,6 +2522,7 @@ function renderPhotoGrid(kind) {
   if (kind === 'answer') {
     document.getElementById('photoCount').textContent = `${arr.length} / 8`;
   }
+  renderCamStrip();
   const total = arr.reduce((s, p) => s + (p.size || 0), 0);
   const info = document.getElementById('photoSize');
   if (photoBusy > 0) info.textContent = `사진 처리 중… (${photoBusy}장 남음)`;
