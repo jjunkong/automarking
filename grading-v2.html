@@ -914,7 +914,7 @@ function getApiModel() {
 
 // ── 전역 상태 ──
 let state = {
-  screen: 'Home',           // 'Home' | 'Admin' | 'New' | 'Result'
+  screen: 'Home',           // 'scr' + screen 요소의 id 접미사
   prevScreen: null,
   adminTab: 'classes',
   editLocked: true,         // 관리 모드 수정 잠금
@@ -1196,7 +1196,92 @@ function setSyncStatus(msg) {
     : '아직 동기화한 적 없음';
 }
 
-function showScreen(name) {
+// ── 브라우저 뒤로가기 연동 ──
+// navStack[i] = history 항목 i의 화면 이름 (i = history.state.depth, 앱 시작 항목이 0).
+// 이미 스택 뒤쪽에 있는 화면으로 가면 push 대신 그 지점까지 history를 되감는다.
+// → goBack()/goHome()이 Home을 불러도 항목이 중복으로 쌓이지 않는다.
+let navStack = ['Home'];
+let navDepth = 0;
+let navSkipPop = 0;        // 직접 되감기로 생기는 popstate는 무시
+let navPending = null;     // 되감기 도중 들어온 push (되감기 끝나면 실행)
+
+function navPush(name) {
+  if (navSkipPop > 0) { navPending = name; return; }
+  navDepth++;
+  navStack.length = navDepth;
+  navStack[navDepth] = name;
+  history.pushState({ screen: name, depth: navDepth }, '', location.pathname);
+}
+
+function navRecord(name) {
+  if (name === navStack[navDepth]) return;            // 같은 화면 → 쌓지 않음
+  if (navPending !== null) { navPending = name; return; }
+  const j = navStack.lastIndexOf(name, navDepth - 1);
+  if (j >= 0) {                                       // 뒤에 있는 화면 → 되감기
+    navSkipPop++;
+    history.go(j - navDepth);
+    navDepth = j;
+    navStack.length = j + 1;
+    return;
+  }
+  navPush(name);
+}
+
+// popstate가 가리키는 항목으로 navStack 맞추기
+function navSyncFrom(st) {
+  const d = (st && Number.isInteger(st.depth)) ? st.depth : 0;
+  navDepth = d;
+  navStack.length = d + 1;
+  navStack[d] = (st && st.screen) || 'Home';
+}
+
+// 뒤로가기를 취소하고 현재 화면을 다시 history에 올린다
+function navRestore(st) {
+  navSyncFrom(st);
+  navPush(state.screen);
+}
+
+// history로 돌아왔는데 그 화면에 보여줄 내용이 없으면 대신 갈 화면
+const SCREEN_FALLBACK = {};
+
+function onPopState(e) {
+  if (navSkipPop > 0) {
+    navSkipPop--;
+    if (navSkipPop === 0 && navPending !== null) {
+      const p = navPending; navPending = null;
+      navSyncFrom(e.state);
+      if (p !== navStack[navDepth]) navPush(p);
+    }
+    return;
+  }
+  // (1) 모달이 열려 있으면 모달만 닫는다
+  const modal = document.querySelector('.modal.show');
+  if (modal) {
+    modal.classList.remove('show');
+    navRestore(e.state);
+    return;
+  }
+  // (2) 사진을 올린 채점 화면에서 나가려 하면 확인
+  if (state.screen === 'New' && state.grading.photos.length > 0) {
+    if (!confirm('채점을 취소할까요? 올린 사진이 사라집니다')) { navRestore(e.state); return; }
+    resetGrading();
+    navSyncFrom(e.state);
+    goHome();
+    return;
+  }
+  // (3) 그 외: history 항목의 화면으로
+  navSyncFrom(e.state);
+  let target = (e.state && e.state.screen) || 'Home';
+  if (!document.getElementById('scr' + target)) target = 'Home';
+  const fb = SCREEN_FALLBACK[target];
+  if (fb) { const alt = fb(); if (alt && alt !== target) { showScreen(alt); return; } }
+  showScreen(target, true);
+  if (target === 'Home') { updateHomeStats(); renderTodayHistory(); }
+}
+
+function showScreen(name, fromHistory) {
+  if (!fromHistory) navRecord(name);
+  else navStack[navDepth] = name;
   state.prevScreen = state.screen;
   state.screen = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -2808,6 +2893,10 @@ function showAllHistory() {
 // 초기화
 // ══════════════════════════════════════════════════════════════
 function init() {
+  // 뒤로가기 연동: 시작 항목을 Home(depth 0)으로
+  history.replaceState({ screen: 'Home', depth: 0 }, '', location.pathname);
+  window.addEventListener('popstate', onPopState);
+
   // 샘플 데이터 (처음 쓰는 사람을 위한 가이드 — 없으면 추가)
   if (!getLS(LS.classes, null)) {
     setClasses([
