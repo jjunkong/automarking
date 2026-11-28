@@ -222,6 +222,8 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .rv-btn.on-fixed{background:var(--gl);border-color:var(--g);color:var(--g)}
 .rv-btn.on-mis{background:rgba(41,182,246,.12);border-color:var(--sky);color:var(--sky)}
 .q-row.rv-fixed{border-left:3px solid var(--g)}
+.q-exp{font-size:12px;color:var(--t0);margin-top:6px;margin-left:31px;line-height:1.55;
+  padding:8px 10px;background:var(--b1);border-left:2px solid var(--warn);border-radius:0 6px 6px 0;white-space:pre-wrap}
 .q-row.rv-misgrade{border-left:3px solid var(--sky)}
 .score3{background:var(--b2);border:1px solid var(--bo);border-radius:var(--r);padding:8px 12px;margin-bottom:6px}
 .score3>div{display:flex;align-items:baseline;gap:10px;padding:3px 0}
@@ -2636,33 +2638,7 @@ async function callClaudeAPI(apiKey, prompt, answerPhotos) {
 
   // 정답은 프롬프트 안에 텍스트로 들어간다 (PDF·이미지 전송 없음)
 
-  const headers = {
-    'Content-Type': 'application/json',
-    'x-api-key': apiKey,
-    'anthropic-version': '2023-06-01',
-    'anthropic-dangerous-direct-browser-access': 'true',
-  };
-
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: headers,
-    body: JSON.stringify({
-      model: getApiModel(),
-      max_tokens: API_MAX_TOKENS,
-      messages: [{ role: 'user', content }],
-    }),
-  });
-
-  if (!res.ok) {
-    let msg = `${res.status} ${res.statusText}`;
-    try {
-      const err = await res.json();
-      if (err.error && err.error.message) msg += `: ${err.error.message}`;
-    } catch(e) {}
-    throw new Error(msg);
-  }
-
-  const data = await res.json();
+  const data = await postClaude(apiKey, content, API_MAX_TOKENS);
   const { text, truncated } = pickResponseText(data);
   console.log('[AI 응답 원문 — 전체]\n', text);
   // 전역에 저장해서 에러 시 진단 가능
@@ -2677,6 +2653,37 @@ async function callClaudeAPI(apiKey, prompt, answerPhotos) {
   }
 
   return parseAIResponse(text);
+}
+
+// Messages API 호출 공통 — 응답 JSON 객체를 돌려준다
+async function postClaude(apiKey, content, maxTokens) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+    'anthropic-dangerous-direct-browser-access': 'true',
+  };
+
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: headers,
+    body: JSON.stringify({
+      model: getApiModel(),
+      max_tokens: maxTokens,
+      messages: [{ role: 'user', content }],
+    }),
+  });
+
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try {
+      const err = await res.json();
+      if (err.error && err.error.message) msg += `: ${err.error.message}`;
+    } catch(e) {}
+    throw new Error(msg);
+  }
+
+  return res.json();
 }
 
 // API 응답에서 첫 text 블록과 잘림 여부를 뽑는다.
@@ -2879,11 +2886,20 @@ function renderGradingResult(result, screen = 'Result', rec = (screen === 'Resul
         <div class="q-body">
           <div class="q-line">${numLabel}${answerHtml}</div>
           ${it.note ? `<div class="q-note">${esc(it.note)}</div>` : ''}
+          ${(mark === 'err' && rv?.kind !== 'misgrade' && findExplain(rec, si, ii))
+              ? `<div class="q-exp">💬 ${esc(findExplain(rec, si, ii).text)}</div>` : ''}
           ${rvBtns}
         </div>
       </div>`;
     });
   });
+  // 설명 만들기 — 누를 때만 호출 (사진 없이 텍스트만)
+  if (explainTargets(result, rec).length) {
+    const busy = !!(explainBusy && rec && explainBusy === rec.id);
+    const has = !!(rec && Array.isArray(rec.explains) && rec.explains.length);
+    html += `<div class="sp"></div><button class="btn btn-o" onclick="makeExplains('${screen}')" ${busy ? 'disabled' : ''}>
+      ${busy ? '설명 만드는 중…' : (has ? '💬 설명 다시 만들기' : '💬 틀린 문항 설명 만들기')}</button>`;
+  }
   if (!html) {
     html = `<div class="empty"><div class="empty-ic">🤔</div>AI가 채점 결과를 구조화하지 못했어요<br><span style="font-size:11px">사진 품질을 확인하고 다시 시도해주세요</span></div>`;
   }
@@ -3039,6 +3055,97 @@ function reviewScores(result, rec) {
 function markResultSaved(saved) {
   const b = document.getElementById('btnSaveResult');
   if (b) b.textContent = saved ? '✓ 저장됨 · 홈으로' : '✓ 저장';
+}
+
+// ══════════════════════════════════════════════════════════════
+// 틀린 문항 설명 — 텍스트만 보낸다 (사진 X). 버튼을 눌렀을 때만 호출.
+//  record.explains: [{ num, si, ii, text, at }]
+// ══════════════════════════════════════════════════════════════
+let explainBusy = null;   // 설명 생성 중인 record id
+
+function findExplain(rec, si, ii) {
+  return (rec && Array.isArray(rec.explains)) ? rec.explains.find(x => x.si === si && x.ii === ii) || null : null;
+}
+
+// 설명 대상: ✗ 항목 중 채점오류로 표시하지 않은 것
+function explainTargets(result, rec) {
+  const out = [];
+  (result?.steps || []).forEach((st, si) => (st.items || []).forEach((it, ii) => {
+    if (it.mark !== 'err') return;
+    if (findReview(rec, si, ii)?.kind === 'misgrade') return;
+    const stu = (it.student !== undefined && it.student !== null && it.student !== '') ? String(it.student) : String(it.text || '');
+    out.push({ id: `${si}-${ii}`, si, ii, num: String(it.num ?? ''), student: stu,
+               correct: String(it.correct ?? ''), note: String(it.note || '') });
+  }));
+  return out;
+}
+
+function buildExplainPrompt(targets) {
+  const lines = targets.map(t => JSON.stringify({ id: t.id, num: t.num, student: t.student, correct: t.correct, note: t.note }));
+  return `아래는 학생이 틀린 문항입니다.
+각 문항에 대해 왜 틀렸는지 2~3줄로 설명하세요.
+선생님이 학생에게 바로 읽어줄 수 있는 말투로 쓰세요.
+문법 용어는 쓰되 장황하지 않게.
+JSON으로만 출력: {"explains":[{"num":"02-3","text":"..."}]}
+각 항목에는 입력의 id를 그대로 "id" 필드로 넣으세요. 예: {"id":"0-3","num":"02-3","text":"..."}
+
+[틀린 문항] (student=학생답, correct=정답, note=채점 메모)
+${lines.join('\n')}`;
+}
+
+async function makeExplains(screen) {
+  if (explainBusy) return;
+  const apiKey = getApiKey();
+  if (!apiKey) { showToast('설정에서 Claude API 키를 먼저 입력해주세요', 'err'); return; }
+  const rec0 = getViewRecord(screen, true);
+  if (!rec0) { showToast('기록을 찾을 수 없어요', 'err'); return; }
+  const targets = explainTargets(rec0.result, rec0);
+  if (!targets.length) { showToast('설명할 틀린 문항이 없어요', ''); return; }
+
+  explainBusy = rec0.id;
+  const refresh = () => {
+    if (screen === 'HistoryDetail' && state.detailId === rec0.id) renderHistoryDetail();
+    if (screen === 'Result' && state.currentRecord && state.currentRecord.id === rec0.id) rerenderView('Result');
+  };
+  refresh();
+  try {
+    const data = await postClaude(apiKey, [{ type: 'text', text: buildExplainPrompt(targets) }], 4000);
+    const { text, truncated } = pickResponseText(data);
+    if (truncated) throw new Error('응답이 잘렸어요. 다시 시도해주세요.');
+    const parsed = parseAIResponse(text);
+    const got = Array.isArray(parsed.explains) ? parsed.explains : [];
+    // id로 매칭, 없으면 문항번호가 하나뿐일 때만 번호로 매칭
+    const byId = new Map(targets.map(t => [t.id, t]));
+    const now = new Date().toISOString();
+    const made = [];
+    got.forEach(x => {
+      if (!x || !x.text) return;
+      let t = x.id != null ? byId.get(String(x.id)) : null;
+      if (!t && x.num != null) {
+        const same = targets.filter(tt => tt.num === String(x.num));
+        if (same.length === 1) t = same[0];
+      }
+      if (t && !made.some(m => m.si === t.si && m.ii === t.ii)) {
+        made.push({ num: t.num, si: t.si, ii: t.ii, text: String(x.text).trim(), at: now });
+      }
+    });
+    if (!made.length) throw new Error('설명을 받지 못했어요. 다시 시도해주세요.');
+
+    // 생성 도중 바뀌었을 수 있으니 최신 저장본에 합친다
+    const rec = getHistoryRecord(rec0.id) || (state.currentRecord && state.currentRecord.id === rec0.id ? state.currentRecord : rec0);
+    const keep = (Array.isArray(rec.explains) ? rec.explains : []).filter(e => !made.some(m => m.si === e.si && m.ii === e.ii));
+    rec.explains = [...keep, ...made];
+    rec.updatedAt = Date.now();
+    if (!upsertHistory(rec)) return;
+    if (state.currentRecord && state.currentRecord.id === rec.id) { state.currentRecord = rec; markResultSaved(true); }
+    showToast(`✓ ${made.length}문항 설명을 만들었어요`, 'ok');
+  } catch (e) {
+    console.warn('[explain]', e);
+    showToast('✗ 설명 만들기 실패: ' + (e.message || e), 'err');
+  } finally {
+    explainBusy = null;
+    refresh();
+  }
 }
 
 // ══════════════════════════════════════════════════════════════
