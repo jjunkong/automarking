@@ -638,6 +638,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
         </button>
       </div>
       <div class="photo-grid" id="photoGrid"></div>
+      <div id="photoSize" style="margin-top:8px;font-size:12px;color:var(--t1);text-align:right"></div>
 
       <div class="sp"></div>
       <div class="sep"></div>
@@ -1935,6 +1936,7 @@ function resetGrading() {
   };
   document.getElementById('photoGrid').innerHTML = '';
   document.getElementById('photoCount').textContent = '0 / 8';
+  document.getElementById('photoSize').textContent = '';
   document.getElementById('cardBook').style.display = 'none';
   document.getElementById('cardPhoto').style.display = 'none';
   document.getElementById('btnGrade').disabled = true;
@@ -2055,34 +2057,95 @@ function onAnswerKeyChange() {
     </div>`;
 }
 
-function onPhotoSelect(ev, kind) {
+// ── 사진 리사이즈 ──
+// 긴 변 2000px 이하로 축소, JPEG 0.85. 그래도 base64 5MB 초과면 0.7로 재인코딩.
+// 원본이 2000px 이하면 원본 유지 (단, 5MB 초과면 API가 거부하므로 재인코딩).
+const PHOTO_MAX_EDGE = 2000;
+const PHOTO_MAX_B64 = 5 * 1024 * 1024;
+
+function readFileAsDataUrl(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+function loadImageFromFile(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); res(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('decode failed')); };
+    img.src = url;
+  });
+}
+
+function b64Len(dataUrl) {
+  const i = dataUrl.indexOf(',');
+  return i < 0 ? dataUrl.length : dataUrl.length - i - 1;
+}
+
+async function resizePhoto(file) {
+  let img;
+  try { img = await loadImageFromFile(file); }
+  catch (e) { return readFileAsDataUrl(file); }  // 디코딩 불가 포맷(HEIC 등) → 원본 그대로
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const long = Math.max(w, h);
+  if (long <= PHOTO_MAX_EDGE) {
+    const orig = await readFileAsDataUrl(file);
+    if (b64Len(orig) <= PHOTO_MAX_B64) return orig;
+  }
+  const scale = Math.min(1, PHOTO_MAX_EDGE / long);
+  const cw = Math.round(w * scale), ch = Math.round(h * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';               // 투명 PNG → JPEG 시 검은 배경 방지
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(img, 0, 0, cw, ch);
+  let out = canvas.toDataURL('image/jpeg', 0.85);
+  if (b64Len(out) > PHOTO_MAX_B64) out = canvas.toDataURL('image/jpeg', 0.7);
+  canvas.width = canvas.height = 0;     // 폰 메모리 해제
+  return out;
+}
+
+function fmtMB(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1) + 'MB';
+}
+
+let photoBusy = 0;
+
+async function onPhotoSelect(ev, kind) {
   const files = Array.from(ev.target.files || []);
+  ev.target.value = '';
   if (!files.length) return;
   const bucket = 'photos';
   const max = 8;
-  if (state.grading[bucket].length + files.length > max) {
+  if (state.grading[bucket].length + photoBusy + files.length > max) {
     showToast(`최대 ${max}장까지 올릴 수 있어요`, 'err');
     return;
   }
-  let loaded = 0;
-  files.forEach(file => {
-    const reader = new FileReader();
-    reader.onload = () => {
+  photoBusy += files.length;
+  renderPhotoGrid(kind);
+  // 순차 처리: 선택 순서 유지 + 폰 메모리 피크 억제
+  for (const file of files) {
+    try {
+      const dataUrl = await resizePhoto(file);
       state.grading[bucket].push({
         id: uid(),
-        dataUrl: reader.result,
+        dataUrl,
         name: file.name,
-        size: file.size,
+        size: b64Len(dataUrl),   // 실제 전송 크기(base64)
       });
-      loaded++;
-      if (loaded === files.length) {
-        renderPhotoGrid(kind);
-        updateStepIndicator();
-      }
-    };
-    reader.readAsDataURL(file);
-  });
-  ev.target.value = '';
+    } catch (e) {
+      showToast(`사진을 읽지 못했어요: ${file.name}`, 'err');
+    }
+    photoBusy--;
+    renderPhotoGrid(kind);
+    updateStepIndicator();
+  }
 }
 
 function renderPhotoGrid(kind) {
@@ -2099,6 +2162,10 @@ function renderPhotoGrid(kind) {
   if (kind === 'answer') {
     document.getElementById('photoCount').textContent = `${arr.length} / 8`;
   }
+  const total = arr.reduce((s, p) => s + (p.size || 0), 0);
+  const info = document.getElementById('photoSize');
+  if (photoBusy > 0) info.textContent = `사진 처리 중… (${photoBusy}장 남음)`;
+  else info.textContent = arr.length ? `${arr.length}장 · ${fmtMB(total)}` : '';
 }
 
 function removePhoto(kind, id) {
