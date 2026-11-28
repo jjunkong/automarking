@@ -947,9 +947,53 @@ function getLS(key, fallback) {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
   catch(e) { return fallback; }
 }
+const HISTORY_MAX = 1200;
+const HISTORY_SYNC_DAYS = 60;
+
+// 채점 기록 시각(ms). h.date는 'YYYY. M. D.' 표시용 문자열이라 쓰면 안 된다.
+function histTime(h) {
+  const t = Date.parse(h && h.savedAt);
+  return isNaN(t) ? 0 : t;
+}
+function sortHistDesc(arr) {
+  return arr.sort((a, b) => histTime(b) - histTime(a));
+}
+
+function isQuotaError(e) {
+  return !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || e.code === 22 || e.code === 1014);
+}
+
+let lastHistTrim = 0;   // 직전 setLS에서 공간 부족으로 정리한 기록 수
 function setLS(key, val) {
+  lastHistTrim = 0;
   try { localStorage.setItem(key, JSON.stringify(val)); return true; }
-  catch(e) { console.warn('[storage]', e); return false; }
+  catch (e) {
+    if (!isQuotaError(e)) { console.warn('[storage]', e); return false; }
+  }
+  // 공간 부족 → 가장 오래된 채점 기록 20%를 버리고 한 번 재시도
+  try {
+    const isHist = key === LS.history;
+    const hist = sortHistDesc([...(isHist ? (val || []) : getLS(LS.history, []))]);
+    const n = Math.ceil(hist.length * 0.2);
+    if (!n) throw new Error('정리할 기록 없음');
+    const kept = hist.slice(0, hist.length - n);
+    if (isHist) {
+      localStorage.setItem(key, JSON.stringify(kept));
+      if (Array.isArray(val)) { val.length = 0; val.push(...kept); }
+    } else {
+      localStorage.setItem(LS.history, JSON.stringify(kept));
+      localStorage.setItem(key, JSON.stringify(val));
+    }
+    lastHistTrim = n;
+    console.warn('[storage] quota → 오래된 기록', n, '건 정리');
+    showToast(`저장 공간이 부족해 오래된 기록 ${n}건을 정리했습니다`, 'err');
+    return true;
+  } catch (e2) {
+    console.warn('[storage] retry failed', e2);
+    showToast('✗ 저장 공간이 부족해 저장하지 못했어요', 'err');
+    return false;
+  }
 }
 
 // ── Toast ──
@@ -1000,7 +1044,9 @@ function buildSyncPayload() {
     const { cover, ...rest } = b;   // 표지 이미지는 올리지 않음
     return rest;
   });
-  const history = getLS(LS.history, []).slice(0, 300);
+  // 최근 60일분만 올린다. 시각을 모르는 기록은 버리지 않고 올린다.
+  const cut = Date.now() - HISTORY_SYNC_DAYS * 24 * 60 * 60 * 1000;
+  const history = getLS(LS.history, []).filter(h => { const t = histTime(h); return !t || t >= cut; });
   return {
     classes:    getClasses(),
     students:   getStudents(),
@@ -1051,10 +1097,10 @@ function applyRemote(remote) {
     .map(b => (b.cover ? b : { ...b, cover: coverMap.get(b.id) || null }));
   setBooks(mergedBooks);
 
-  // 채점 기록은 id 기준 합치고 최신순 300개
-  const mergedHist = mergeList(getLS(LS.history, []), remote.history, [])
-    .sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')))
-    .slice(0, 300);
+  // 채점 기록은 id 기준 합집합 → 최신순 1200개.
+  // 서버엔 60일분만 있지만 mergeList는 합집합이라 로컬에만 있는 오래된 기록도 남는다.
+  const mergedHist = sortHistDesc(mergeList(getLS(LS.history, []), remote.history, []))
+    .slice(0, HISTORY_MAX);
   setLS(LS.history, mergedHist);
 
   return true;
@@ -1113,6 +1159,7 @@ async function fullSync(loud) {
   try {
     const got = await syncCall('pull');
     if (got.data) applyRemote(got.data);
+    const trimmed = lastHistTrim;   // applyRemote의 마지막 setLS가 채점 기록
     const r = await syncCall('push', buildSyncPayload());
     setLS(LS.syncAt, Date.now());
     setSyncStatus('');
@@ -1121,7 +1168,7 @@ async function fullSync(loud) {
     if (state.screen === 'New')   refreshGradingPickers();
     if (state.screen === 'Home')  { updateHomeStats(); renderTodayHistory(); }
 
-    if (loud) {
+    if (loud && !trimmed) {   // 정리 토스트가 떴으면 덮어쓰지 않는다
       const n = getKeys().length;
       showToast(`✓ 동기화 완료 (정답표 ${n}개, ${Math.round((r.bytes||0)/1024)}KB)`, 'ok');
     }
@@ -2711,11 +2758,12 @@ function saveResult() {
   };
   const history = getLS(LS.history, []);
   history.unshift(record);
-  // 최근 500개만 유지
-  if (history.length > 500) history.length = 500;
-  setLS(LS.history, history);
+  // 최근 1200개만 유지
+  if (history.length > HISTORY_MAX) sortHistDesc(history).length = HISTORY_MAX;
+  if (!setLS(LS.history, history)) return;   // 실패 토스트는 setLS가 띄움. 결과 화면 유지
   queueSync();
-  showToast('✓ 저장되었습니다', 'ok');
+  // 정리 토스트가 떴으면 덮어쓰지 않는다 (저장은 된 상태)
+  if (!lastHistTrim) showToast('✓ 저장되었습니다', 'ok');
   setTimeout(goHome, 800);
 }
 
