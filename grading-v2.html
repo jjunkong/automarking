@@ -215,6 +215,20 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .q-note{font-size:11px;color:var(--t2);margin-top:4px;line-height:1.5;
   padding-left:31px}
 
+/* ── 재확인 ── */
+.rv-acts{display:flex;gap:6px;margin-top:8px;padding-left:31px}
+.rv-btn{padding:5px 11px;border-radius:12px;font-size:11px;font-weight:700;
+  background:transparent;border:1px solid var(--bm);color:var(--t1)}
+.rv-btn.on-fixed{background:var(--gl);border-color:var(--g);color:var(--g)}
+.rv-btn.on-mis{background:rgba(41,182,246,.12);border-color:var(--sky);color:var(--sky)}
+.q-row.rv-fixed{border-left:3px solid var(--g)}
+.q-row.rv-misgrade{border-left:3px solid var(--sky)}
+.score3{background:var(--b2);border:1px solid var(--bo);border-radius:var(--r);padding:8px 12px;margin-bottom:6px}
+.score3>div{display:flex;align-items:baseline;gap:10px;padding:3px 0}
+.s3-l{width:30px;font-size:11px;color:var(--t2);font-weight:700}
+.score3 b{font-family:var(--m);font-size:15px;min-width:52px}
+.s3-d{font-size:10px;color:var(--t2)}
+
 /* ── SMALL HELPERS ── */
 .sp{height:4px}
 .sep{height:1px;background:var(--bo);margin:4px 0}
@@ -718,7 +732,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 
   <div class="row">
     <button class="btn btn-o" onclick="goHome()">홈으로</button>
-    <button class="btn btn-g" onclick="saveResult()">✓ 저장</button>
+    <button class="btn btn-g" id="btnSaveResult" onclick="saveResult()">✓ 저장</button>
   </div>
 </div>
 
@@ -986,6 +1000,7 @@ let state = {
   },
   currentResult: null,
   detailId: null,           // 기록 상세에 열린 record id
+  currentRecord: null,      // 결과 화면의 record (재확인·설명 누르면 자동 저장)
 };
 
 // ── 유틸 ──
@@ -2398,6 +2413,10 @@ async function runGrading() {
   }
 
   showScreen('Result');
+  // 새 채점: 이전 결과·record를 비운다 (실패 시 이전 학생 결과가 저장되는 것 방지)
+  state.currentResult = null;
+  state.currentRecord = null;
+  markResultSaved(false);
   const student = getStudents().find(s => s.id === g.studentId);
   const cls = getClasses().find(c => c.id === g.classId);
   const book = getBooks().find(b => b.id === g.bookId);
@@ -2804,19 +2823,29 @@ function repairTruncatedJson(text) {
 
 // ── 결과 렌더링 ──
 // screen: 'Result'(방금 채점) | 'HistoryDetail'(저장된 기록). 두 화면은 같은 data-r 구조를 쓴다.
-function renderGradingResult(result, screen = 'Result') {
+// rec: 이 결과의 저장 record (재확인 표시용). Result 화면에서 아직 없으면 null.
+function renderGradingResult(result, screen = 'Result', rec = (screen === 'Result' ? state.currentRecord : null)) {
   const root = document.getElementById('scr' + screen);
   const $r = k => root.querySelector(`[data-r="${k}"]`);
   result = result || {};
   $r('score').textContent = `${result.score || 0} / ${result.total || 0}`;
 
   let html = '';
-  (result.steps || []).forEach(step => {
+  const hasErr = (result.steps || []).some(st => (st.items || []).some(it => it.mark === 'err'));
+  if (result.total && hasErr) {
+    const sc = reviewScores(result, rec);
+    html += `<div class="score3">
+      <div><span class="s3-l">처음</span><b>${sc.first}/${sc.total}</b></div>
+      <div><span class="s3-l">실점</span><b>${sc.real}/${sc.total}</b><span class="s3-d">채점오류 제외 · 실력</span></div>
+      <div><span class="s3-l">완료</span><b>${sc.done}/${sc.total}</b><span class="s3-d">고쳐옴 포함</span></div>
+    </div>`;
+  }
+  (result.steps || []).forEach((step, si) => {
     html += `<div class="step-head">
       <div class="step-title">${esc(step.name || '')}</div>
       <div class="step-score">(${esc(step.score || '')})</div>
     </div>`;
-    (step.items || []).forEach(it => {
+    (step.items || []).forEach((it, ii) => {
       const mark = it.mark === 'ok' || it.mark === 'err' || it.mark === 'unc' ? it.mark : 'unc';
       const markLabel = mark === 'ok' ? '✓' : (mark === 'err' ? '✗' : '△');
       const numLabel = (it.num !== null && it.num !== undefined && it.num !== '')
@@ -2838,11 +2867,19 @@ function renderGradingResult(result, screen = 'Result') {
                    + `<span class="q-cor">${esc(cor)}</span>`;
       }
 
-      html += `<div class="q-row">
+      // ✗ 항목: 재확인 버튼 (다시 누르면 해제)
+      const rv = mark === 'err' ? findReview(rec, si, ii) : null;
+      const rvBtns = mark === 'err' ? `<div class="rv-acts">
+          <button class="rv-btn ${rv?.kind === 'fixed' ? 'on-fixed' : ''}" onclick="toggleReview('${screen}',${si},${ii},'fixed')">고쳐옴</button>
+          <button class="rv-btn ${rv?.kind === 'misgrade' ? 'on-mis' : ''}" onclick="toggleReview('${screen}',${si},${ii},'misgrade')">채점오류</button>
+        </div>` : '';
+
+      html += `<div class="q-row${rv ? ' rv-' + rv.kind : ''}">
         <div class="q-mark ${mark}">${markLabel}</div>
         <div class="q-body">
           <div class="q-line">${numLabel}${answerHtml}</div>
           ${it.note ? `<div class="q-note">${esc(it.note)}</div>` : ''}
+          ${rvBtns}
         </div>
       </div>`;
     });
@@ -2880,13 +2917,44 @@ function renderGradingResult(result, screen = 'Result') {
   if (screen === 'Result') state.currentResult = result;
 }
 
+// 방금 채점한 결과의 record. 재확인·설명을 누르면 그때 자동 저장된다.
+function ensureCurrentRecord() {
+  if (state.currentRecord) return state.currentRecord;
+  if (!state.currentResult) return null;
+  state.currentRecord = buildRecordFromGrading(state.currentResult);
+  return state.currentRecord;
+}
+
+// 같은 id가 있으면 교체, 없으면 맨 앞에 추가 (구조는 그대로, 필드만 추가된다)
+function upsertHistory(rec) {
+  const history = getLS(LS.history, []);
+  const i = history.findIndex(h => h && h.id === rec.id);
+  if (i >= 0) history[i] = rec;
+  else {
+    history.unshift(rec);
+    // 최근 1200개만 유지
+    if (history.length > HISTORY_MAX) sortHistDesc(history).length = HISTORY_MAX;
+  }
+  if (!setLS(LS.history, history)) return false;   // 실패 토스트는 setLS가 띄움
+  queueSync();
+  return true;
+}
+
 function saveResult() {
   if (!state.currentResult) { showToast('저장할 결과가 없어요', 'err'); return; }
+  const rec = ensureCurrentRecord();
+  if (!upsertHistory(rec)) return;   // 결과 화면 유지
+  // 정리 토스트가 떴으면 덮어쓰지 않는다 (저장은 된 상태)
+  if (!lastHistTrim) showToast('✓ 저장되었습니다', 'ok');
+  setTimeout(goHome, 800);
+}
+
+function buildRecordFromGrading(result) {
   const g = state.grading;
   const student = getStudents().find(s => s.id === g.studentId);
   const cls = getClasses().find(c => c.id === g.classId);
   const book = getBooks().find(b => b.id === g.bookId);
-  const record = {
+  return {
     id: uid(),
     savedAt: new Date().toISOString(),
     date: new Date().toLocaleDateString('ko-KR'),
@@ -2901,17 +2969,76 @@ function saveResult() {
     answerKeyId: g.answerKeyId,
     answerKeyName: (getKeys().find(k => k.id === g.answerKeyId) || {}).name
                    || (g.answerKeyId === '__once' ? '직접 입력' : '정답표 없음'),
-    result: state.currentResult,
+    result,
   };
-  const history = getLS(LS.history, []);
-  history.unshift(record);
-  // 최근 1200개만 유지
-  if (history.length > HISTORY_MAX) sortHistDesc(history).length = HISTORY_MAX;
-  if (!setLS(LS.history, history)) return;   // 실패 토스트는 setLS가 띄움. 결과 화면 유지
-  queueSync();
-  // 정리 토스트가 떴으면 덮어쓰지 않는다 (저장은 된 상태)
-  if (!lastHistTrim) showToast('✓ 저장되었습니다', 'ok');
-  setTimeout(goHome, 800);
+}
+
+// ══════════════════════════════════════════════════════════════
+// 재확인 — 고쳐옴(fixed) / 채점오류(misgrade)
+//  record.reviews: [{ num, kind:'fixed'|'misgrade', at: ISO, si, ii }]
+//  si/ii = steps·items 인덱스 (num이 비거나 STEP마다 겹칠 수 있어서 함께 둔다)
+//  나중에 반복 오답 집계: fixed는 남기고 misgrade는 뺀다 (애초에 맞은 문항)
+// ══════════════════════════════════════════════════════════════
+function findReview(rec, si, ii) {
+  return (rec && Array.isArray(rec.reviews)) ? rec.reviews.find(r => r.si === si && r.ii === ii) || null : null;
+}
+
+// 화면에 열린 record (Result는 없으면 만든다). 저장돼 있으면 최신 저장본을 읽는다.
+function getViewRecord(screen, create) {
+  if (screen === 'HistoryDetail') return getHistoryRecord(state.detailId);
+  const cur = create ? ensureCurrentRecord() : state.currentRecord;
+  if (!cur) return null;
+  return getHistoryRecord(cur.id) || cur;
+}
+
+function rerenderView(screen) {
+  if (screen === 'HistoryDetail') renderHistoryDetail();
+  else renderGradingResult(state.currentResult, 'Result', state.currentRecord);
+}
+
+// record를 고치고 바로 저장 (+동기화). Result 화면이면 이 시점에 기록이 저장된다.
+function mutateViewRecord(screen, fn) {
+  const rec = getViewRecord(screen, true);
+  if (!rec) { showToast('기록을 찾을 수 없어요', 'err'); return false; }
+  fn(rec);
+  rec.updatedAt = Date.now();   // 동기화 병합에서 이 수정본이 이기도록
+  if (!upsertHistory(rec)) return false;
+  if (screen === 'Result') { state.currentRecord = rec; markResultSaved(true); }
+  rerenderView(screen);
+  return true;
+}
+
+function toggleReview(screen, si, ii, kind) {
+  mutateViewRecord(screen, rec => {
+    const it = rec.result?.steps?.[si]?.items?.[ii];
+    if (!it || it.mark !== 'err') return;
+    rec.reviews = Array.isArray(rec.reviews) ? rec.reviews : [];
+    const prev = findReview(rec, si, ii);
+    rec.reviews = rec.reviews.filter(r => r !== prev);
+    // 같은 버튼 → 해제, 다른 버튼 → 바꿔 표시 (한 문항에 하나만)
+    if (!prev || prev.kind !== kind) {
+      rec.reviews.push({ num: String(it.num ?? ''), kind, at: new Date().toISOString(), si, ii });
+    }
+  });
+}
+
+// 처음 / 실점(채점오류 제외) / 완료(고쳐옴 포함)
+function reviewScores(result, rec) {
+  const base = Number(result?.score) || 0, total = Number(result?.total) || 0;
+  let fixed = 0, mis = 0;
+  (result?.steps || []).forEach((st, si) => (st.items || []).forEach((it, ii) => {
+    if (it.mark !== 'err') return;
+    const r = findReview(rec, si, ii);
+    if (r?.kind === 'fixed') fixed++;
+    if (r?.kind === 'misgrade') mis++;
+  }));
+  const cap = n => total ? Math.min(total, n) : n;
+  return { total, first: base, real: cap(base + mis), done: cap(base + mis + fixed) };
+}
+
+function markResultSaved(saved) {
+  const b = document.getElementById('btnSaveResult');
+  if (b) b.textContent = saved ? '✓ 저장됨 · 홈으로' : '✓ 저장';
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -3011,7 +3138,7 @@ function renderHistoryDetail() {
   root.querySelector('[data-r="title"]').textContent = `${rec.studentName || '?'} 채점 결과`;
   root.querySelector('[data-r="meta"]').textContent =
     [rec.className, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
-  renderGradingResult(rec.result, 'HistoryDetail');
+  renderGradingResult(rec.result, 'HistoryDetail', rec);
 }
 
 // history로 돌아왔을 때 보여줄 게 없으면 대신 갈 화면
