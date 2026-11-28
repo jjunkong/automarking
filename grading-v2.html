@@ -135,6 +135,8 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .lst-row{display:flex;align-items:center;gap:10px;padding:10px 12px;
   background:var(--b2);border:1px solid var(--bo);border-radius:var(--r)}
 .lst-row:hover{border-color:var(--bm)}
+.lst-row.tap{cursor:pointer}
+.lst-row.tap:active{background:var(--b3)}
 .lst-main{flex:1;min-width:0}
 .lst-name{font-size:13px;font-weight:600}
 .lst-sub{font-size:10px;color:var(--t2);margin-top:2px}
@@ -678,12 +680,12 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
   <div class="card">
     <div class="ch">
       <div>
-        <div class="ct" id="resultTitle">채점 결과</div>
-        <div class="cd" id="resultMeta"></div>
+        <div class="ct" id="resultTitle" data-r="title">채점 결과</div>
+        <div class="cd" id="resultMeta" data-r="meta"></div>
       </div>
-      <div class="badge g" id="resultScore">—</div>
+      <div class="badge g" id="resultScore" data-r="score">—</div>
     </div>
-    <div class="cb" id="resultBody">
+    <div class="cb" id="resultBody" data-r="body">
       <div class="empty">
         <div class="empty-ic">⏳</div>
         채점 중...
@@ -692,31 +694,79 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
   </div>
 
   <!-- 확인 필요 모아보기 -->
-  <div class="card" id="cardUnc" style="display:none">
+  <div class="card" id="cardUnc" data-r="uncCard" style="display:none">
     <div class="ch">
       <div>
         <div class="ct">△ 확인 필요</div>
         <div class="cd">AI가 판단을 보류한 항목</div>
       </div>
-      <div class="badge o" id="uncCount">0개</div>
+      <div class="badge o" id="uncCount" data-r="uncCount">0개</div>
     </div>
-    <div class="cb" id="uncBody"></div>
+    <div class="cb" id="uncBody" data-r="uncBody"></div>
   </div>
 
   <!-- 패턴 분석 -->
-  <div class="card" id="cardPattern" style="display:none">
+  <div class="card" id="cardPattern" data-r="patCard" style="display:none">
     <div class="ch">
       <div>
         <div class="ct">📊 패턴 분석</div>
         <div class="cd">이 학생의 반복 오답</div>
       </div>
     </div>
-    <div class="cb" id="patternBody"></div>
+    <div class="cb" id="patternBody" data-r="patBody"></div>
   </div>
 
   <div class="row">
     <button class="btn btn-o" onclick="goHome()">홈으로</button>
     <button class="btn btn-g" onclick="saveResult()">✓ 저장</button>
+  </div>
+</div>
+
+<!-- ══ SCREEN: HISTORY (전체 기록) ══ -->
+<div class="screen" id="scrHistory">
+  <input type="search" id="historySearch" placeholder="학생 이름 검색" oninput="renderHistoryList()">
+  <div class="card">
+    <div class="ch">
+      <div>
+        <div class="ct">채점 기록</div>
+        <div class="cd">최근순</div>
+      </div>
+      <div class="badge" id="historyCount">0건</div>
+    </div>
+    <div class="cb" id="historyList"></div>
+  </div>
+</div>
+
+<!-- ══ SCREEN: HISTORY DETAIL (기록 상세) — 결과 화면과 같은 구조, 같은 렌더러 ══ -->
+<div class="screen" id="scrHistoryDetail">
+  <div class="card">
+    <div class="ch">
+      <div>
+        <div class="ct" data-r="title">채점 결과</div>
+        <div class="cd" data-r="meta"></div>
+      </div>
+      <div class="badge g" data-r="score">—</div>
+    </div>
+    <div class="cb" data-r="body"></div>
+  </div>
+  <div class="card" data-r="uncCard" style="display:none">
+    <div class="ch">
+      <div>
+        <div class="ct">△ 확인 필요</div>
+        <div class="cd">AI가 판단을 보류한 항목</div>
+      </div>
+      <div class="badge o" data-r="uncCount">0개</div>
+    </div>
+    <div class="cb" data-r="uncBody"></div>
+  </div>
+  <div class="card" data-r="patCard" style="display:none">
+    <div class="ch">
+      <div>
+        <div class="ct">📊 패턴 분석</div>
+        <div class="cd">이 학생의 반복 오답</div>
+      </div>
+    </div>
+    <div class="cb" data-r="patBody"></div>
   </div>
 </div>
 
@@ -935,6 +985,7 @@ let state = {
     answerText: '',         // '__once'일 때만 사용 (저장 안 됨)
   },
   currentResult: null,
+  detailId: null,           // 기록 상세에 열린 record id
 };
 
 // ── 유틸 ──
@@ -1167,6 +1218,8 @@ async function fullSync(loud) {
     if (state.screen === 'Admin') renderAdmin();
     if (state.screen === 'New')   refreshGradingPickers();
     if (state.screen === 'Home')  { updateHomeStats(); renderTodayHistory(); }
+    if (state.screen === 'History') renderHistoryList();
+    if (state.screen === 'HistoryDetail') renderHistoryDetail();
 
     if (loud && !trimmed) {   // 정리 토스트가 떴으면 덮어쓰지 않는다
       const n = getKeys().length;
@@ -1243,6 +1296,8 @@ function navRestore(st) {
 
 // history로 돌아왔는데 그 화면에 보여줄 내용이 없으면 대신 갈 화면
 const SCREEN_FALLBACK = {};
+// 헤더 ←가 Home 대신 직전 화면으로 가는 화면들
+const SCREEN_BACK_TO_PREV = new Set(['History', 'HistoryDetail']);
 
 function onPopState(e) {
   if (navSkipPop > 0) {
@@ -1290,7 +1345,8 @@ function showScreen(name, fromHistory) {
   document.getElementById('btnBack').style.display = (name === 'Home') ? 'none' : 'flex';
   document.getElementById('btnSettings').classList.toggle('active', name === 'Admin');
   // 헤더 타이틀
-  const titles = {Home:'채점 앱', Admin:'관리 모드', New:'새 채점', Result:'채점 결과'};
+  const titles = {Home:'채점 앱', Admin:'관리 모드', New:'새 채점', Result:'채점 결과',
+                  History:'채점 기록', HistoryDetail:'기록 상세'};
   document.getElementById('hdrTitle').textContent = titles[name] || '채점 앱';
   window.scrollTo(0, 0);
 }
@@ -1299,6 +1355,8 @@ function goBack() {
   if (state.screen === 'Admin') { showScreen('Home'); return; }
   if (state.screen === 'New')   { if (confirm('채점을 취소할까요?')) { resetGrading(); showScreen('Home'); } return; }
   if (state.screen === 'Result'){ showScreen('Home'); return; }
+  // 새 화면(기록·기록 상세·촬영)은 들어온 화면으로 돌아간다 (물리 뒤로가기와 같은 동작)
+  if (SCREEN_BACK_TO_PREV.has(state.screen) && navDepth > 0) { showScreen(navStack[navDepth - 1] || 'Home'); return; }
   showScreen('Home');
 }
 
@@ -2745,8 +2803,12 @@ function repairTruncatedJson(text) {
 }
 
 // ── 결과 렌더링 ──
-function renderGradingResult(result) {
-  document.getElementById('resultScore').textContent = `${result.score} / ${result.total}`;
+// screen: 'Result'(방금 채점) | 'HistoryDetail'(저장된 기록). 두 화면은 같은 data-r 구조를 쓴다.
+function renderGradingResult(result, screen = 'Result') {
+  const root = document.getElementById('scr' + screen);
+  const $r = k => root.querySelector(`[data-r="${k}"]`);
+  result = result || {};
+  $r('score').textContent = `${result.score || 0} / ${result.total || 0}`;
 
   let html = '';
   (result.steps || []).forEach(step => {
@@ -2788,34 +2850,34 @@ function renderGradingResult(result) {
   if (!html) {
     html = `<div class="empty"><div class="empty-ic">🤔</div>AI가 채점 결과를 구조화하지 못했어요<br><span style="font-size:11px">사진 품질을 확인하고 다시 시도해주세요</span></div>`;
   }
-  document.getElementById('resultBody').innerHTML = html;
+  $r('body').innerHTML = html;
 
   // 확인 필요
   const uncs = result.uncertainties || [];
   if (uncs.length) {
-    document.getElementById('cardUnc').style.display = '';
-    document.getElementById('uncCount').textContent = `${uncs.length}개`;
-    document.getElementById('uncBody').innerHTML = uncs.map(u => `
+    $r('uncCard').style.display = '';
+    $r('uncCount').textContent = `${uncs.length}개`;
+    $r('uncBody').innerHTML = uncs.map(u => `
       <div class="q-row">
         <div class="q-mark unc">△</div>
         <div class="q-body">${esc(u)}</div>
       </div>`).join('');
   } else {
-    document.getElementById('cardUnc').style.display = 'none';
+    $r('uncCard').style.display = 'none';
   }
 
   // 패턴 분석
   const patterns = result.patterns || [];
   if (patterns.length) {
-    document.getElementById('cardPattern').style.display = '';
-    document.getElementById('patternBody').innerHTML = patterns.map(p => `
+    $r('patCard').style.display = '';
+    $r('patBody').innerHTML = patterns.map(p => `
       <div style="padding:10px 12px;background:var(--b2);border-left:3px solid var(--warn);border-radius:0 var(--r) var(--r) 0;margin-bottom:6px;font-size:13px;line-height:1.5">${esc(p)}</div>
     `).join('');
   } else {
-    document.getElementById('cardPattern').style.display = 'none';
+    $r('patCard').style.display = 'none';
   }
 
-  state.currentResult = result;
+  if (screen === 'Result') state.currentResult = result;
 }
 
 function saveResult() {
@@ -2855,10 +2917,24 @@ function saveResult() {
 // ══════════════════════════════════════════════════════════════
 // 홈 스탯 / 최근 기록
 // ══════════════════════════════════════════════════════════════
+// 오늘 기록인지 — savedAt 기준. savedAt이 없는 옛 기록만 표시용 date 문자열로 비교
+function isTodayRecord(h) {
+  const t = histTime(h);
+  const now = new Date();
+  if (!t) return h.date === now.toLocaleDateString('ko-KR');
+  const d = new Date(t);
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
+function fmtRecordTime(h) {
+  const t = histTime(h);
+  if (!t) return h.date || '';
+  return new Date(t).toLocaleString('ko-KR', { year:'2-digit', month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+
 function updateHomeStats() {
   const history = getLS(LS.history, []);
-  const today = new Date().toLocaleDateString('ko-KR');
-  const todayCount = history.filter(h => h.date === today).length;
+  const todayCount = history.filter(isTodayRecord).length;
   document.getElementById('statToday').textContent = todayCount;
   document.getElementById('statStudents').textContent = getStudents().length;
   document.getElementById('statBooks').textContent = getBooks().length;
@@ -2866,28 +2942,86 @@ function updateHomeStats() {
 
 function renderTodayHistory() {
   const history = getLS(LS.history, []);
-  const today = new Date().toLocaleDateString('ko-KR');
-  const todays = history.filter(h => h.date === today).slice(0, 5);
+  const todays = sortHistDesc(history.filter(isTodayRecord)).slice(0, 5);
   const el = document.getElementById('todayHistory');
   if (!todays.length) {
     el.innerHTML = `<div class="empty"><div class="empty-ic">🌱</div>아직 오늘 채점한 기록이 없어요</div>`;
     return;
   }
-  el.innerHTML = '<div class="lst">' + todays.map(h => {
-    const r = h.result || {};
-    return `<div class="lst-row">
-      <div class="lst-main">
-        <div class="lst-name">${esc(h.studentName)} <span class="badge">${esc(h.className)}</span></div>
-        <div class="lst-sub">${esc(h.bookTitle || '교재 없음')} ${h.page ? '· '+esc(h.page) : ''}</div>
-      </div>
-      <div class="badge g">${r.score || 0}/${r.total || 0}</div>
-    </div>`;
-  }).join('') + '</div>';
+  el.innerHTML = '<div class="lst">' + todays.map(historyRowHtml).join('') + '</div>';
 }
 
-function showAllHistory() {
-  showToast('전체 기록 화면은 다음 버전에서 지원됩니다', '');
+function historyRowHtml(h) {
+  const r = h.result || {};
+  return `<div class="lst-row tap" onclick="openHistoryDetail('${esc(h.id)}')">
+    <div class="lst-main">
+      <div class="lst-name">${esc(h.studentName)} <span class="badge">${esc(h.className)}</span></div>
+      <div class="lst-sub">${esc(h.bookTitle || '교재 없음')} ${h.page ? '· '+esc(h.page) : ''} · ${esc(fmtRecordTime(h))}</div>
+    </div>
+    <div class="badge g">${r.score || 0}/${r.total || 0}</div>
+  </div>`;
 }
+
+// ══════════════════════════════════════════════════════════════
+// 전체 기록 / 기록 상세
+// ══════════════════════════════════════════════════════════════
+const HISTORY_PAGE = 50;
+let historyShown = HISTORY_PAGE;
+
+function showAllHistory() {
+  historyShown = HISTORY_PAGE;
+  document.getElementById('historySearch').value = '';
+  showScreen('History');
+  renderHistoryList();
+}
+
+function renderHistoryList(more) {
+  if (more) historyShown += HISTORY_PAGE;
+  const q = document.getElementById('historySearch').value.trim().toLowerCase();
+  const all = sortHistDesc(getLS(LS.history, []));
+  const list = q ? all.filter(h => String(h.studentName || '').toLowerCase().includes(q)) : all;
+  document.getElementById('historyCount').textContent = `${list.length}건`;
+  const el = document.getElementById('historyList');
+  if (!list.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-ic">🗂</div>${q ? '검색 결과가 없어요' : '저장된 기록이 없어요'}</div>`;
+    return;
+  }
+  el.innerHTML = '<div class="lst">' + list.slice(0, historyShown).map(historyRowHtml).join('') + '</div>'
+    + (list.length > historyShown
+        ? `<div class="sp"></div><button class="btn btn-o btn-sm" style="width:100%" onclick="renderHistoryList(true)">더 보기 (${list.length - historyShown}건 남음)</button>`
+        : '');
+}
+
+function getHistoryRecord(id) {
+  return getLS(LS.history, []).find(h => h && h.id === id) || null;
+}
+
+function openHistoryDetail(id) {
+  const rec = getHistoryRecord(id);
+  if (!rec) { showToast('기록을 찾을 수 없어요', 'err'); return; }
+  state.detailId = id;
+  showScreen('HistoryDetail');
+  renderHistoryDetail();
+}
+
+function renderHistoryDetail() {
+  const rec = getHistoryRecord(state.detailId);
+  const root = document.getElementById('scrHistoryDetail');
+  if (!rec) return;
+  root.querySelector('[data-r="title"]').textContent = `${rec.studentName || '?'} 채점 결과`;
+  root.querySelector('[data-r="meta"]').textContent =
+    [rec.className, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
+  renderGradingResult(rec.result, 'HistoryDetail');
+}
+
+// history로 돌아왔을 때 보여줄 게 없으면 대신 갈 화면
+SCREEN_FALLBACK.HistoryDetail = () => {
+  if (!state.detailId || !getHistoryRecord(state.detailId)) return 'History';
+  renderHistoryDetail();
+  return null;
+};
+SCREEN_FALLBACK.History = () => { renderHistoryList(); return null; };
+SCREEN_FALLBACK.Result = () => (state.currentResult ? null : 'Home');
 
 // ══════════════════════════════════════════════════════════════
 // 초기화
