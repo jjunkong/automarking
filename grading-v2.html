@@ -819,6 +819,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
     </div>
     <div class="cb" data-r="patBody"></div>
   </div>
+  <button class="btn btn-r" id="btnDeleteHistory" onclick="deleteHistoryRecord()">🗑 기록 삭제</button>
 </div>
 
 <!-- ══ MODAL: 반 추가/수정 ══ -->
@@ -1120,12 +1121,14 @@ function showToast(msg, kind='') {
 // ══════════════════════════════════════════════════════════════
 const SYNC_URL = '/api/v2sync';
 const SYNC_KINDS = ['classes', 'students', 'books', 'answerKeys'];
+// tombstone을 유지·병합할 종류 (채점 기록 포함)
+const TOMBSTONE_KINDS = [...SYNC_KINDS, 'history'];
 let syncTimer = null;
 let syncing = false;
 
 function getDeleted() {
   const d = getLS(LS.deleted, {});
-  SYNC_KINDS.forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
+  TOMBSTONE_KINDS.forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
   return d;
 }
 
@@ -1185,7 +1188,7 @@ function applyRemote(remote) {
   const localDel  = getDeleted();
   const remoteDel = remote.deleted || {};
   const mergedDel = {};
-  SYNC_KINDS.forEach(k => {
+  TOMBSTONE_KINDS.forEach(k => {
     mergedDel[k] = Array.from(new Set([...(localDel[k] || []), ...(remoteDel[k] || [])]));
   });
   setLS(LS.deleted, mergedDel);
@@ -1202,7 +1205,7 @@ function applyRemote(remote) {
 
   // 채점 기록은 id 기준 합집합 → 최신순 1200개.
   // 서버엔 60일분만 있지만 mergeList는 합집합이라 로컬에만 있는 오래된 기록도 남는다.
-  const mergedHist = sortHistDesc(mergeList(getLS(LS.history, []), remote.history, []))
+  const mergedHist = sortHistDesc(mergeList(getLS(LS.history, []), remote.history, mergedDel.history))
     .slice(0, HISTORY_MAX);
   setLS(LS.history, mergedHist);
 
@@ -3097,6 +3100,8 @@ function ensureCurrentRecord() {
 
 // 같은 id가 있으면 교체, 없으면 맨 앞에 추가 (구조는 그대로, 필드만 추가된다)
 function upsertHistory(rec) {
+  // 삭제한 기록은 되살리지 않는다 (예: 삭제 뒤 결과 화면에서 버튼을 눌러도)
+  if (getDeleted().history.includes(rec.id)) return false;
   const history = getLS(LS.history, []);
   const i = history.findIndex(h => h && h.id === rec.id);
   if (i >= 0) history[i] = rec;
@@ -3400,6 +3405,26 @@ function renderHistoryDetail() {
   root.querySelector('[data-r="meta"]').textContent =
     [rec.className, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
   renderGradingResult(rec.result, 'HistoryDetail', rec);
+}
+
+// 기록 삭제 — 상세 화면에서만. tombstone으로 다른 기기에도 전파
+function deleteHistoryRecord() {
+  const rec = getHistoryRecord(state.detailId);
+  if (!rec) return;
+  if (!confirm(`${rec.studentName || '?'} · ${fmtRecordTime(rec)} 채점 기록을 삭제할까요?\n다른 기기에서도 지워집니다.`)) return;
+  markDeleted('history', [rec.id]);
+  setLS(LS.history, getLS(LS.history, []).filter(h => h && h.id !== rec.id));
+  if (state.currentRecord && state.currentRecord.id === rec.id) {
+    state.currentRecord = null;
+    state.currentResult = null;
+  }
+  state.detailId = null;
+  queueSync();
+  updateHomeStats();
+  renderTodayHistory();
+  showToast('삭제됨');
+  goBack();
+  if (state.screen === 'History') renderHistoryList();
 }
 
 // history로 돌아왔을 때 보여줄 게 없으면 대신 갈 화면
