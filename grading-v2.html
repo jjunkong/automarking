@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>KKJ 채점 앱 v2</title>
+<title>기준AI조교</title>
 <!-- 모바일 콘솔 (?debug=1) -->
 <script>
 if (location.search.includes('debug=1') || localStorage.getItem('kkj_debug') === '1') {
@@ -265,7 +265,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 <div class="hdr">
   <div class="logo">KKJ</div>
   <div>
-    <div class="hdr-title" id="hdrTitle">채점 앱 v2</div>
+    <div class="hdr-title" id="hdrTitle">기준AI조교</div>
     <div class="hdr-sub" id="hdrSub">김기준영어학원</div>
   </div>
   <div class="hdr-right">
@@ -539,7 +539,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
       <div class="ch">
         <div>
           <div class="ct">앱 정보</div>
-          <div class="cd">KKJ 채점 앱 v2 (리뉴얼)</div>
+          <div class="cd">기준AI조교</div>
         </div>
       </div>
       <div class="cb">
@@ -1403,9 +1403,9 @@ function showScreen(name, fromHistory) {
   document.getElementById('btnBack').style.display = (name === 'Home') ? 'none' : 'flex';
   document.getElementById('btnSettings').classList.toggle('active', name === 'Admin');
   // 헤더 타이틀
-  const titles = {Home:'채점 앱', Admin:'관리 모드', New:'새 채점', Result:'채점 결과',
+  const titles = {Home:'기준AI조교', Admin:'관리 모드', New:'새 채점', Result:'채점 결과',
                   History:'채점 기록', HistoryDetail:'기록 상세', Camera:'촬영'};
-  document.getElementById('hdrTitle').textContent = titles[name] || '채점 앱';
+  document.getElementById('hdrTitle').textContent = titles[name] || '기준AI조교';
   window.scrollTo(0, 0);
 }
 

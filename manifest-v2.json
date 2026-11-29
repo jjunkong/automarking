@@ -1,6 +1,6 @@
 {
-  "name": "KKJ 채점",
-  "short_name": "KKJ 채점",
+  "name": "기준AI조교",
+  "short_name": "기준AI조교",
   "description": "김기준영어학원 사진 기반 AI 채점",
   "start_url": "/grading-v2",
   "scope": "/",
