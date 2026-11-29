@@ -3240,16 +3240,32 @@ function explainTargets(result, rec) {
 }
 
 function buildExplainPrompt(targets) {
-  const lines = targets.map(t => JSON.stringify({ id: t.id, num: t.num, student: t.student, correct: t.correct, note: t.note }));
-  return `아래는 학생이 틀린 문항입니다.
-각 문항에 대해 왜 틀렸는지 2~3줄로 설명하세요.
-선생님이 학생에게 바로 읽어줄 수 있는 말투로 쓰세요.
+  // 학생답이 비어 있으면 "무응답"으로 보내야 ②만 쓰라는 규칙이 적용된다
+  const lines = targets.map(t => JSON.stringify({ id: t.id, num: t.num, student: String(t.student || '').trim() || '무응답', correct: t.correct, note: t.note }));
+  return `아래는 학생이 틀린 문항입니다. 각 문항을 두 부분으로 설명하세요.
+① 학생이 고른 답이 왜 안 되는지 (먼저)
+② 정답이 왜 맞는지
+
+선생님이 학생에게 바로 읽어줄 수 있는 말투로, 전체 3~4줄.
 문법 용어는 쓰되 장황하지 않게.
-JSON으로만 출력: {"explains":[{"num":"02-3","text":"..."}]}
-각 항목에는 입력의 id를 그대로 "id" 필드로 넣으세요. 예: {"id":"0-3","num":"02-3","text":"..."}
+학생이 고른 답이 "무응답"이거나 판독 불가면 ②만 쓰세요.
+
+JSON으로만 출력: {"explains":[{"id":"...","text":"..."}]}
+- id는 입력의 id를 그대로 넣으세요.
+- text 안에 ①② 같은 기호나 "학생 답:", "정답:" 같은 머리말은 넣지 마세요. 두 부분이 자연스럽게 이어지는 한 덩어리 글로 쓰세요.
+- ①과 ② 사이에만 줄바꿈(\\n) 한 번을 넣으세요. 그 밖에는 줄바꿈하지 마세요.
 
 [틀린 문항] (student=학생답, correct=정답, note=채점 메모)
 ${lines.join('\n')}`;
+}
+
+// AI가 지시를 어겨도 화면은 "학생답 설명 ↵ 정답 설명" 한 줄바꿈 형태로
+function cleanExplainText(s) {
+  return String(s)
+    .replace(/\r\n?/g, '\n')
+    .replace(/^[ \t]*[①②][ \t]*/gm, '')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
 }
 
 async function makeExplains(screen) {
@@ -3285,7 +3301,7 @@ async function makeExplains(screen) {
         if (same.length === 1) t = same[0];
       }
       if (t && !made.some(m => m.si === t.si && m.ii === t.ii)) {
-        made.push({ num: t.num, si: t.si, ii: t.ii, text: String(x.text).trim(), at: now });
+        made.push({ num: t.num, si: t.si, ii: t.ii, text: cleanExplainText(x.text), at: now });
       }
     });
     if (!made.length) throw new Error('설명을 받지 못했어요. 다시 시도해주세요.');
