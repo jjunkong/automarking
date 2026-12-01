@@ -2596,8 +2596,8 @@ async function runGrading() {
   try {
     // 모드별 프롬프트 — 세 모드 모두 일반 채점 프롬프트 + 모드 블록(MODE_PROMPT_ADDON)
     if (!(g.mode in MODE_LABEL)) throw new Error('알 수 없는 채점 모드: ' + g.mode);
-    const prompt = buildBookPrompt(student, book, g.page, resolveAnswerKey(), g.photos.length)
-                 + (MODE_PROMPT_ADDON[g.mode] || '');
+    const prompt = withModeAddon(buildBookPrompt(student, book, g.page, resolveAnswerKey(), g.photos.length),
+                                 MODE_PROMPT_ADDON[g.mode] || '');
 
     const result = await callClaudeAPI(apiKey, prompt, g.photos);
     renderGradingResult(result);
@@ -2653,6 +2653,16 @@ const MODE_PROMPT_ADDON = {
   · 뜻이 여러 개인 단어는 하나만 맞아도 정답
   · 글씨를 알아볼 수 없으면 unc`,
 };
+
+// 모드 블록을 "⚠️ 출력 규칙" 앞에 끼운다 — JSON만 내라는 지시가 늘 프롬프트 맨 끝에 오게.
+// 블록이 없으면(book) 프롬프트를 글자 그대로 돌려준다. 표지 문구가 없으면 조용히 붙이지 않고 오류로 멈춘다.
+const OUTPUT_RULES_MARK = '\n\n⚠️ 출력 규칙:';
+function withModeAddon(prompt, addon) {
+  if (!addon) return prompt;
+  const i = prompt.lastIndexOf(OUTPUT_RULES_MARK);
+  if (i < 0) throw new Error('프롬프트에서 "⚠️ 출력 규칙" 위치를 못 찾았어요 — 모드 블록을 넣을 수 없습니다');
+  return prompt.slice(0, i) + addon + prompt.slice(i);
+}
 
 // ── 모드 A: 일반 교재 채점 프롬프트 ──
 // 현재 선택된 정답표의 텍스트를 돌려준다 (없으면 '')
