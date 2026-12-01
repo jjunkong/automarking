@@ -2580,7 +2580,7 @@ async function runGrading() {
   const cls = getClasses().find(c => c.id === g.classId);
   const book = getBooks().find(b => b.id === g.bookId);
   document.getElementById('resultTitle').textContent = `${student?.name || '?'} 채점 결과`;
-  document.getElementById('resultMeta').textContent = `${cls?.name || ''} · ${new Date().toLocaleString('ko-KR')}`;
+  document.getElementById('resultMeta').textContent = `${cls?.name || ''} · ${MODE_LABEL[g.mode] || g.mode || ''} · ${new Date().toLocaleString('ko-KR')}`;
   document.getElementById('resultScore').textContent = '채점 중';
   document.getElementById('cardUnc').style.display = 'none';
   document.getElementById('cardPattern').style.display = 'none';
@@ -2594,21 +2594,10 @@ async function runGrading() {
   `;
 
   try {
-    // 모드별 프롬프트
-    let prompt;
-    if (g.mode === 'book') {
-      prompt = buildBookPrompt(student, book, g.page, resolveAnswerKey(), g.photos.length);
-    } else if (g.mode === 'habbang') {
-      showToast('하빵 모드는 다음 차수에서 지원됩니다', '');
-      document.getElementById('resultBody').innerHTML = `<div class="empty"><div class="empty-ic">🚧</div>하빵 모드는 다음 차수에서 지원됩니다<br><span style="font-size:11px">현재는 "일반 교재 채점"만 실제 AI 연동됨</span></div>`;
-      document.getElementById('resultScore').textContent = '—';
-      return;
-    } else if (g.mode === 'atest') {
-      showToast('A-TEST 모드는 다음 차수에서 지원됩니다', '');
-      document.getElementById('resultBody').innerHTML = `<div class="empty"><div class="empty-ic">🚧</div>A-TEST 모드는 다음 차수에서 지원됩니다<br><span style="font-size:11px">현재는 "일반 교재 채점"만 실제 AI 연동됨</span></div>`;
-      document.getElementById('resultScore').textContent = '—';
-      return;
-    }
+    // 모드별 프롬프트 — 세 모드 모두 일반 채점 프롬프트 + 모드 블록(MODE_PROMPT_ADDON)
+    if (!(g.mode in MODE_LABEL)) throw new Error('알 수 없는 채점 모드: ' + g.mode);
+    const prompt = buildBookPrompt(student, book, g.page, resolveAnswerKey(), g.photos.length)
+                 + (MODE_PROMPT_ADDON[g.mode] || '');
 
     const result = await callClaudeAPI(apiKey, prompt, g.photos);
     renderGradingResult(result);
@@ -2639,6 +2628,31 @@ async function runGrading() {
     showToast('✗ 채점 실패', 'err');
   }
 }
+
+// ── 채점 모드 ──
+// 저장값(book/habbang/atest)은 그대로 기록에 남긴다 — 화면 이름만 MODE_LABEL
+const MODE_LABEL = { book: '일반 교재', habbang: '하빵', atest: 'A-TEST' };
+// 일반 채점 프롬프트(buildBookPrompt) 뒤에 덧붙이는 모드 블록. 절차·판독 규칙·JSON 스키마는 공통.
+const MODE_PROMPT_ADDON = {
+  habbang: `
+
+【 하빵 — 섹션 구조 주의 】
+이 교재는 섹션이 나뉘어 있고, 같은 ①②③ 기호가 섹션마다 다른 뜻입니다.
+  BLANK PART의 ①②③    → 그 섹션의 빈칸 번호
+  QUESTION PART의 ①②③  → 그 섹션의 문제 번호
+  TRUE or NOT의 ①②③    → T/N 문항 번호
+번호를 출력할 때 반드시 섹션을 붙이세요. 예: "BLANK-③", "T&N-②", "Q-①"
+어느 섹션인지 불확실하면 그 문항은 unc 로 처리하세요.
+섹션을 잘못 묶으면 채점이 전부 어긋납니다.`,
+  atest: `
+
+【 A-TEST — 단어시험 판정 】
+영↔한 단어시험입니다.
+  · 영어 철자가 틀리면 오답. note 에 "철자 recieve→receive" 처럼 적으세요
+  · 한글 뜻은 어미·조사 차이는 정답 (차지하다 / 차지한다 / 차지함 모두 정답)
+  · 뜻이 여러 개인 단어는 하나만 맞아도 정답
+  · 글씨를 알아볼 수 없으면 unc`,
+};
 
 // ── 모드 A: 일반 교재 채점 프롬프트 ──
 // 현재 선택된 정답표의 텍스트를 돌려준다 (없으면 '')
@@ -3419,7 +3433,7 @@ function renderHistoryDetail() {
   if (!rec) return;
   root.querySelector('[data-r="title"]').textContent = `${rec.studentName || '?'} 채점 결과`;
   root.querySelector('[data-r="meta"]').textContent =
-    [rec.className, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
+    [rec.className, MODE_LABEL[rec.mode] || rec.mode, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
   renderGradingResult(rec.result, 'HistoryDetail', rec);
 }
 
