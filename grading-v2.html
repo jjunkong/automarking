@@ -2674,6 +2674,33 @@ function resolveAnswerKey() {
   return k ? (k.content || '').trim() : '';
 }
 
+// 본문 영작(한글 보고 교과서 원문 복원) — 모드가 아니라 조건부 블록. 형태 판별은 사진을 보는 AI가 한다.
+// 출력이 짧아(✓는 번호만, ✗는 다른 조각만) 문장이 많아도 API_MAX_TOKENS(12000) 안에 든다.
+const COMPOSITION_BLOCK = `
+【 본문 영작 채점 — 해당 문항에만 적용 】
+적용 조건: 정답표나 사진이 "한글 문장 + 영작 빈칸"(학생이 한글을 보고 영어 문장을 직접 씀) 형태인 문항.
+객관식·단어 빈칸 등 다른 문항에는 적용하지 마세요.
+이 블록이 위 "출력 필드" 규칙과 다르면, 영작 문항에는 이 블록을 따르세요.
+
+학생이 교과서 본문 문장을 외워서 복원하는 유형입니다.
+정답은 교과서 원문 한 가지뿐입니다. 의미가 통해도 원문과 다르면 오답입니다.
+
+출력 규칙 — 반드시 지키세요:
+· 맞은 문장은 전문을 출력하지 마세요. 번호와 ✓만. (student:"", correct:"", note:"")
+· 틀린 문장도 전문을 쓰지 마세요. ★다른 부분만★ 짚으세요.
+    student: 학생이 쓴 부분 (틀린 조각만)
+    correct: 원문의 해당 부분
+    note:    무엇이 틀렸는지 10자 이내 (수동태 / 관사 / 시제 / 철자 / 어순)
+  예) student:"are burn"  correct:"are burned"  note:"수동태"
+· 한 문장에 틀린 곳이 여러 개면 가장 중요한 것 하나만. 나머지는 note에 "외 2곳".
+· 통째로 비었거나 완전히 다르면 student:"(미작성)" 으로 하고
+  correct 에 원문 전체를 넣으세요.
+
+판독 규칙:
+· 손글씨 영작은 판독이 어렵습니다. 글자가 불확실하면 추측하지 말고 unc.
+· 철자가 틀린 것인지 글씨를 잘못 읽은 것인지 애매하면 unc.
+  틀리게 단정하는 것보다 확인 요청이 낫습니다.`;
+
 function buildBookPrompt(student, book, page, answerKeyText, photoCount) {
   const bookInfo = book ? `교재: ${book.title}${book.grade ? ' ('+book.grade+')' : ''}${book.publisher ? ' · '+book.publisher : ''}` : '';
   const pageInfo = page ? `페이지: ${page}` : '';
@@ -2768,6 +2795,7 @@ STEP D. B와 C를 대조해 ✓ / ✗ / △ 판정.
               ✓(ok)인 경우 note는 빈 문자열 ""
 
 ${keySection}
+${COMPOSITION_BLOCK}
 
 【 응답 형식 — JSON만, 다른 설명 없이 】
 \`\`\`json
