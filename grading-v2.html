@@ -221,6 +221,11 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 #camFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 #camFlash.on{animation:camflash .25s ease-out}
 @keyframes camflash{from{opacity:.7}to{opacity:0}}
+#pinInput{font-size:28px;letter-spacing:12px;text-align:center;font-family:monospace}
+#pinMsg{font-size:12px;min-height:18px;text-align:center;margin-top:8px;color:var(--t2)}
+#pinMsg.err{color:var(--err)}
+.pin-shake{animation:pinshake .3s}
+@keyframes pinshake{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
 .cam-strip{display:flex;gap:6px;overflow-x:auto;min-height:64px}
 .cam-thumb{position:relative;flex:0 0 56px;height:64px;padding:0;border:1px solid var(--bm);
   border-radius:8px;overflow:hidden;background:var(--b2);color:var(--t2);display:flex;align-items:center;justify-content:center}
@@ -488,6 +493,29 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
           💡 이 키는 이 기기의 로컬에만 저장돼요. GitHub·서버로 올라가지 않아요.<br>
           💡 기존 /grading 앱과 같은 키를 쓰면 한 번만 설정하면 돼요.<br>
           💡 모델이 "not_found" 오류를 내면 다른 모델로 바꿔보세요.
+        </div>
+      </div>
+    </div>
+
+    <div class="sp"></div>
+
+    <div class="card">
+      <div class="ch">
+        <div>
+          <div class="ct">🔒 관리 모드 비밀번호</div>
+          <div class="cd">⚙ 버튼을 누를 때 6자리 숫자를 묻습니다 — 채점·기록은 비번 없이</div>
+        </div>
+        <div class="badge" id="pinBadge">미설정</div>
+      </div>
+      <div class="cb">
+        <div class="row">
+          <button class="btn btn-sm btn-g" id="btnPinSet" onclick="startPinSet()">비밀번호 설정</button>
+          <button class="btn btn-sm btn-r" id="btnPinClear" onclick="clearSettingsPin()" style="display:none">해제</button>
+        </div>
+        <div class="sp"></div>
+        <div style="font-size:11px;color:var(--t2);line-height:1.6">
+          💡 이 기기에만 저장돼요 (동기화되지 않음). 한 번 맞게 입력하면 앱을 닫을 때까지 다시 묻지 않아요.<br>
+          💡 비밀번호를 잊으면 이 기기의 앱 데이터를 지워야 해요.
         </div>
       </div>
     </div>
@@ -864,6 +892,19 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
   </div>
 </div>
 
+<!-- ══ MODAL: 관리 모드 비밀번호 ══ -->
+<div class="modal" id="modalPin">
+  <div class="modal-card" style="max-width:340px">
+    <div class="modal-top">
+      <div class="modal-title" id="pinTitle">비밀번호</div>
+      <button class="icon-btn" onclick="closeModal('modalPin')">✕</button>
+    </div>
+    <input type="password" id="pinInput" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+           autocomplete="off" placeholder="••••••" oninput="onPinInput()">
+    <div id="pinMsg"></div>
+  </div>
+</div>
+
 <!-- ══ MODAL: 정답표 추가/편집 ══ -->
 <div class="modal" id="modalKey">
   <div class="modal-card" style="max-width:560px">
@@ -992,6 +1033,7 @@ const LS = {
   patterns:    LS_PREFIX + 'patterns',
   deleted:     LS_PREFIX + 'deleted',
   syncAt:      LS_PREFIX + 'syncAt',
+  settingsPin: LS_PREFIX + 'settingsPin',  // 관리 모드 비밀번호 SHA-256 (기기 로컬 전용, 동기화 안 함)
 };
 
 // Claude API — Vision
@@ -1423,7 +1465,101 @@ function goHome() { showScreen('Home'); updateHomeStats(); renderTodayHistory();
 // ── 관리 모드 토글 ──
 function toggleMode() {
   if (state.screen === 'Admin') { showScreen('Home'); }
-  else { showScreen('Admin'); renderAdmin(); }
+  else requestAdmin(() => { showScreen('Admin'); renderAdmin(); });
+}
+
+// ── 관리 모드 비밀번호 ──
+// 해시만 저장 (평문 금지). 맞게 입력하면 메모리에만 기억 → 앱을 닫으면 다시 묻는다.
+let adminUnlocked = false;
+const pinFlow = { mode: null, first: null, onOk: null, busy: false };
+
+function getPinHash() { try { return localStorage.getItem(LS.settingsPin) || ''; } catch(e) { return ''; } }
+function isAdminLocked() { return !!getPinHash() && !adminUnlocked; }
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 관리 모드로 들어가는 모든 길은 여기를 거친다
+function requestAdmin(onOk) {
+  if (!isAdminLocked()) { onOk(); return; }
+  openPinModal('verify', '🔒 관리 모드 비밀번호', '6자리 숫자를 입력하세요', onOk);
+}
+
+function openPinModal(mode, title, msg, onOk) {
+  pinFlow.mode = mode; pinFlow.onOk = onOk || null; pinFlow.busy = false;
+  if (mode !== 'confirm') pinFlow.first = null;
+  document.getElementById('pinTitle').textContent = title;
+  setPinMsg(msg);
+  const inp = document.getElementById('pinInput');
+  inp.value = '';
+  document.getElementById('modalPin').classList.add('show');
+  inp.focus();   // 클릭 핸들러 안에서 바로 호출해야 태블릿 키패드가 뜬다
+}
+
+function setPinMsg(msg, isErr) {
+  const el = document.getElementById('pinMsg');
+  el.textContent = msg || '';
+  el.classList.toggle('err', !!isErr);
+}
+
+function pinFail(msg) {
+  const inp = document.getElementById('pinInput');
+  inp.value = '';
+  setPinMsg(msg, true);
+  inp.classList.remove('pin-shake'); void inp.offsetWidth; inp.classList.add('pin-shake');
+  inp.focus();
+}
+
+async function onPinInput() {
+  const inp = document.getElementById('pinInput');
+  const v = inp.value.replace(/\D/g, '').slice(0, 6);
+  if (v !== inp.value) inp.value = v;
+  if (v.length < 6 || pinFlow.busy) return;
+  if (!(window.crypto && crypto.subtle)) { pinFail('이 환경에서는 비밀번호를 쓸 수 없어요 (https 필요)'); return; }
+  pinFlow.busy = true;
+  try {
+    const h = await sha256Hex(v);
+    if (pinFlow.mode === 'verify') {
+      if (h !== getPinHash()) { pinFail('비밀번호가 틀렸어요'); return; }
+      adminUnlocked = true;
+      closeModal('modalPin');
+      const cb = pinFlow.onOk; pinFlow.onOk = null;
+      if (cb) cb();
+    } else if (pinFlow.mode === 'new') {
+      pinFlow.first = h;
+      openPinModal('confirm', '🔒 새 비밀번호 확인', '한 번 더 입력하세요');
+    } else if (pinFlow.mode === 'confirm') {
+      if (h !== pinFlow.first) {
+        pinFlow.first = null;
+        pinFlow.mode = 'new';
+        document.getElementById('pinTitle').textContent = '🔒 새 비밀번호';
+        pinFail('두 번 입력한 숫자가 달라요. 처음부터 다시 입력하세요');
+        return;
+      }
+      localStorage.setItem(LS.settingsPin, h);
+      adminUnlocked = true;
+      pinFlow.first = null;
+      closeModal('modalPin');
+      renderSettings();
+      showToast('✓ 비밀번호 저장됨', 'ok');
+    }
+  } finally {
+    pinFlow.busy = false;
+  }
+}
+
+// 설정 탭 안에서만 호출됨 (이미 관리 모드 = 확인 완료 상태)
+function startPinSet() {
+  openPinModal('new', '🔒 새 비밀번호', '6자리 숫자를 입력하세요');
+}
+
+function clearSettingsPin() {
+  if (!confirm('관리 모드 비밀번호를 해제할까요?\n누구나 설정·반·정답표를 열 수 있게 됩니다.')) return;
+  localStorage.removeItem(LS.settingsPin);
+  renderSettings();
+  showToast('비밀번호 해제됨');
 }
 
 function toggleEditLock() {
@@ -2095,6 +2231,15 @@ function renderSettings() {
     else { codeBadge.textContent = '미설정'; codeBadge.className = 'badge o'; }
   }
   setSyncStatus('');
+  // 관리 모드 비밀번호
+  const hasPin = !!getPinHash();
+  const pinBadge = document.getElementById('pinBadge');
+  if (pinBadge) {
+    pinBadge.textContent = hasPin ? '✓ 설정됨' : '미설정';
+    pinBadge.className = 'badge ' + (hasPin ? 'g' : 'o');
+    document.getElementById('btnPinSet').textContent = hasPin ? '비밀번호 변경' : '비밀번호 설정';
+    document.getElementById('btnPinClear').style.display = hasPin ? '' : 'none';
+  }
   // 모델 셀렉트
   const selM = document.getElementById('apiModelSelect');
   if (selM) {
@@ -2566,8 +2711,7 @@ async function runGrading() {
   const apiKey = getApiKey();
   if (!apiKey) {
     if (!confirm('⚠ Claude API 키가 설정되지 않았어요.\n\n설정 화면으로 이동할까요?')) return;
-    showScreen('Admin');
-    switchTab('settings');
+    requestAdmin(() => { showScreen('Admin'); switchTab('settings'); });
     return;
   }
 
@@ -3503,6 +3647,8 @@ SCREEN_FALLBACK.HistoryDetail = () => {
 };
 SCREEN_FALLBACK.History = () => { renderHistoryList(); return null; };
 SCREEN_FALLBACK.Result = () => (state.currentResult ? null : 'Home');
+// 브라우저 앞으로가기로 관리 모드에 들어오는 길도 막는다
+SCREEN_FALLBACK.Admin = () => (isAdminLocked() ? 'Home' : null);
 
 // ══════════════════════════════════════════════════════════════
 // 초기화

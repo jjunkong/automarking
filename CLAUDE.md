@@ -123,6 +123,7 @@ kkjv2_answerKeys     정답표 ★
 kkjv2_history        채점 기록 (최근 300)
 kkjv2_deleted        삭제 tombstone
 kkjv2_syncAt         마지막 동기화 시각
+kkjv2_settingsPin    관리 모드 비밀번호 SHA-256 해시 (기기 로컬 전용, 동기화 안 함)
 ```
 
 ---
