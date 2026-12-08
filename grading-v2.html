@@ -317,18 +317,19 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
   <div class="card">
     <div class="ch">
       <div>
-        <div class="ct">오늘 채점 기록</div>
-        <div class="cd">최근 완료된 채점</div>
+        <div class="ct" id="todayTitle">오늘 채점</div>
+        <div class="cd">최근 완료된 채점 · 최신순</div>
       </div>
-      <button class="btn btn-o btn-sm" onclick="showAllHistory()">전체 보기</button>
     </div>
     <div class="cb">
-      <div id="todayHistory">
+      <div id="todayHistory" style="max-height:420px;overflow-y:auto;-webkit-overflow-scrolling:touch">
         <div class="empty">
           <div class="empty-ic">🌱</div>
           아직 오늘 채점한 기록이 없어요
         </div>
       </div>
+      <div class="sp"></div>
+      <button class="btn btn-o btn-sm" onclick="showAllHistory()">전체 기록 보기</button>
     </div>
   </div>
 
@@ -3569,8 +3570,10 @@ function updateHomeStats() {
 
 function renderTodayHistory() {
   const history = getLS(LS.history, []);
-  const todays = sortHistDesc(history.filter(isTodayRecord)).slice(0, 5);
+  // 오늘 기록은 전부 보여준다 (잘리면 기록이 사라진 걸로 보인다) — 영역 안에서 세로 스크롤
+  const todays = sortHistDesc(history.filter(isTodayRecord));
   const el = document.getElementById('todayHistory');
+  document.getElementById('todayTitle').textContent = todays.length ? `오늘 채점 ${todays.length}건` : '오늘 채점';
   if (!todays.length) {
     el.innerHTML = `<div class="empty"><div class="empty-ic">🌱</div>아직 오늘 채점한 기록이 없어요</div>`;
     return;
