@@ -741,6 +741,9 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
       <div id="answerTextArea" style="display:none;margin-top:10px">
         <textarea id="answerText" rows="6" placeholder="이번만 쓸 정답을 적으세요 (저장되지 않음)&#10;&#10;예)&#10;1 ③   2 ①   3 ⑤&#10;13 had been waiting&#10;14 the other" style="font-family:var(--m);font-size:12px"></textarea>
       </div>
+      <div id="keyPickWarn" style="display:none;margin-top:10px;padding:9px 12px;background:rgba(255,183,77,.08);border:1px solid rgba(255,183,77,.35);border-radius:var(--r);font-size:12px;color:var(--warn);line-height:1.5">
+        ⚠ 반이 바뀌어 정답표를 비웠어요. 이 반의 정답표를 골라야 채점할 수 있어요.
+      </div>
       <div id="noKeyWarn" style="margin-top:10px;padding:9px 12px;background:rgba(255,183,77,.08);border:1px solid rgba(255,183,77,.25);border-radius:var(--r);font-size:11px;color:var(--warn);line-height:1.5">
         ⚠️ 정답표 없이 채점하면 AI가 직접 문제를 풀어 채점합니다. 맞은 답을 틀렸다고 할 수 있으니,
         가능하면 정답표를 등록해 쓰세요.
@@ -915,6 +918,9 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
     <div class="modal-top">
       <div class="modal-title">채점 진행</div>
       <button class="icon-btn" onclick="closeModal('modalJobs')">✕</button>
+    </div>
+    <div id="wakeNote" style="display:none;margin-bottom:10px;padding:9px 12px;background:rgba(255,183,77,.08);border:1px solid rgba(255,183,77,.35);border-radius:var(--r);font-size:12px;color:var(--warn);line-height:1.5">
+      ⚠ 화면이 꺼지면 채점이 멈출 수 있어요. 채점이 끝날 때까지 화면을 켜 두세요.
     </div>
     <div id="jobsList" style="max-height:60vh;overflow-y:auto"></div>
     <div style="font-size:11px;color:var(--t2);margin-top:10px;line-height:1.5">
@@ -2351,6 +2357,8 @@ function closeModal(id) { document.getElementById(id).classList.remove('show'); 
 // ══════════════════════════════════════════════════════════════
 function startNewGrading() {
   resetGrading();
+  gradingClassAnchor = null;
+  document.getElementById('pickPage').value = '';   // 지난 채점의 페이지가 남지 않게
   showScreen('New');
   refreshGradingPickers();
   updateStepIndicator();
@@ -2406,6 +2414,8 @@ function refreshGradingPickers() {
   if (selK) {
     const prev = state.grading.answerKeyId || '__none';
     let html = '';
+    // 반을 바꿔 비운 상태 — 자동으로 아무 정답표나 고르지 않고 직접 고르게 한다
+    if (prev === '__pick') html += '<option value="__pick">— 정답표를 다시 선택하세요 —</option>';
     if (keys.length) {
       html += '<optgroup label="등록된 정답표">' +
         keys.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('') +
@@ -2418,14 +2428,39 @@ function refreshGradingPickers() {
     selK.innerHTML = html;
     // 등록된 게 있으면 가장 최근 것을 기본 선택
     selK.value = keys.some(k => k.id === prev) ? prev
-               : (prev === '__once' ? '__once' : (keys.length ? keys[0].id : '__none'));
+               : (prev === '__once' || prev === '__pick') ? prev : (keys.length ? keys[0].id : '__none');
     onAnswerKeyChange();
   }
+}
+
+// 지금 고른 교재·페이지·정답표가 어느 반 것인지. 다른 반으로 바꾸면 그 셋을 비운다 —
+// 그대로 두면 다른 반 정답표로 채점돼 점수가 통째로 틀리는데, 선생님은 이유를 알 수 없다.
+// (반 → "반 선택" → 다른 반으로 가도 잡히도록 빈 선택에서는 갱신하지 않는다)
+let gradingClassAnchor = null;
+
+function clearBookAndKey() {
+  const g = state.grading;
+  g.bookId = null; g.page = ''; g.answerKeyId = '__pick'; g.answerText = '';
+  document.getElementById('pickBook').value = '';
+  document.getElementById('pickPage').value = '';
+  const at = document.getElementById('answerText');
+  if (at) at.value = '';
+  refreshGradingPickers();
 }
 
 function onPickClass() {
   const cid = document.getElementById('pickClass').value;
   state.grading.classId = cid;
+  if (cid) {
+    const changed = gradingClassAnchor && gradingClassAnchor !== cid;
+    gradingClassAnchor = cid;
+    if (changed) {
+      state.grading.studentId = null;
+      clearBookAndKey();   // 안에서 refreshGradingPickers → onPickClass 재호출 (같은 반이라 여기로 안 온다)
+      showToast('반이 바뀌어 교재·페이지·정답표를 비웠어요. 다시 골라주세요');
+      return;
+    }
+  }
   const selS = document.getElementById('pickStudent');
   if (!cid) {
     selS.innerHTML = '<option value="">반을 먼저 선택</option>';
@@ -2464,8 +2499,10 @@ function onAnswerKeyChange() {
 
   txt.style.display  = (v === '__once') ? '' : 'none';
   warn.style.display = (v === '__none') ? '' : 'none';
+  document.getElementById('keyPickWarn').style.display = (v === '__pick') ? '' : 'none';
+  updateStepIndicator();
 
-  if (v === '__none' || v === '__once') {
+  if (v === '__none' || v === '__once' || v === '__pick') {
     prev.style.display = 'none';
     prev.innerHTML = '';
     return;
@@ -2742,7 +2779,8 @@ function updateStepIndicator() {
   ['stp1','stp2','stp3','stp4'].forEach((id, i) => {
     document.getElementById(id).style.background = steps[i] ? 'var(--g)' : 'var(--b3)';
   });
-  document.getElementById('btnGrade').disabled = !(steps[0] && steps[1] && steps[3]);
+  const keyChosen = g.answerKeyId !== '__pick';   // 반을 바꿔 비운 정답표는 다시 골라야 한다
+  document.getElementById('btnGrade').disabled = !(steps[0] && steps[1] && steps[3] && keyChosen);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -2780,6 +2818,7 @@ async function runGrading() {
   // 사진 처리 중이면 아직 다 안 들어온 것 — 그대로 보내면 몇 장이 빠진다
   if (photoBusy > 0) { showToast('사진 처리 중이에요. 잠시 후 다시 눌러주세요', 'err'); return; }
   if (!g.photos.length) { showToast('답안지 사진을 올려주세요', 'err'); return; }
+  if (g.answerKeyId === '__pick') { showToast('정답표를 다시 선택해주세요', 'err'); return; }
   const totalB64 = g.photos.reduce((s, p) => s + (p.size || b64Len(p.dataUrl)), 0);
   if (totalB64 > PHOTO_TOTAL_MAX_B64) {
     showToast(`사진 용량이 너무 커요 (${fmtMB(totalB64)} / 최대 ${fmtMB(PHOTO_TOTAL_MAX_B64)}). 몇 장 줄여주세요`, 'err');
@@ -2996,6 +3035,7 @@ function jobBarText() {
 }
 
 function renderJobs() {
+  syncWakeLock();
   const txt = jobBarText();
   const busy = state.jobs.some(j => j.status === 'running' || j.status === 'queued');
   const bad = state.jobs.some(j => j.status === 'error' || (j.status === 'done' && !j.saved));
@@ -3005,12 +3045,56 @@ function renderJobs() {
     el.innerHTML = `<span class="${busy ? 'job-spin' : ''}">${busy ? '⚙' : (bad ? '⚠' : '✓')}</span><span style="flex:1">${txt}</span><span style="color:var(--t2)">목록 ›</span>`;
   });
   const modal = document.getElementById('modalJobs');
+  const note = document.getElementById('wakeNote');
+  if (note) note.style.display = (!wakeLockSupported || wakeLockFailed) ? '' : 'none';
   if (modal && modal.classList.contains('show')) {
     document.getElementById('jobsList').innerHTML = state.jobs.length
       ? state.jobs.map(jobRowHtml).join('')
       : `<div class="empty"><div class="empty-ic">🌱</div>진행 중인 채점이 없어요</div>`;
   }
 }
+
+// ── 화면 꺼짐 방지 ── 대기·채점 중인 작업이 있을 때만 건다. 다 끝나면 바로 푼다.
+// 앱이 뒤로 가면 브라우저가 알아서 풀어 버리므로, 다시 앞에 오면 다시 건다.
+// 지원 안 함/거부 → 조용히 넘어가고 진행 목록에만 안내.
+const wakeLockSupported = !!(navigator.wakeLock && navigator.wakeLock.request);
+let wakeLock = null;
+let wakeLockBusy = false;
+let wakeLockFailed = false;   // 요청이 거부됨 — 다시 앞에 올 때까지 재시도 안 함
+
+const jobsNeedAwake = () => state.jobs.some(j => j.status === 'queued' || j.status === 'running');
+
+async function syncWakeLock() {
+  if (!wakeLockSupported || wakeLockBusy) return;
+  const need = jobsNeedAwake();
+  wakeLockBusy = true;
+  try {
+    if (need && !wakeLock && !wakeLockFailed && document.visibilityState === 'visible') {
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      } catch (e) {
+        wakeLockFailed = true;
+        console.warn('[wakeLock]', e);
+        renderJobs();
+      }
+    } else if (!need && wakeLock) {
+      const lock = wakeLock;
+      wakeLock = null;
+      try { await lock.release(); } catch (e) {}
+    }
+  } finally {
+    wakeLockBusy = false;
+  }
+  if (jobsNeedAwake() !== need) syncWakeLock();   // 기다리는 사이 상태가 바뀌었으면 한 번 더
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  wakeLockFailed = false;
+  syncWakeLock();
+});
 
 function startJobTicker() {
   if (!jobTicker) jobTicker = setInterval(renderJobs, 1000);   // 경과 시간 갱신
