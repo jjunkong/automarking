@@ -782,7 +782,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 
   <div class="row">
     <button class="btn btn-o" onclick="goHome()">홈으로</button>
-    <button class="btn btn-g" id="btnSaveResult" onclick="saveResult()">✓ 저장</button>
+    <button class="btn btn-g" id="btnSaveResult" onclick="saveResult()">✓ 확인 완료</button>
   </div>
 </div>
 
@@ -2720,6 +2720,9 @@ async function runGrading() {
   state.currentResult = null;
   state.currentRecord = null;
   markResultSaved(false);
+  // 기록에 들어갈 학생·교재 정보는 지금 찍어 둔다 — 채점 도중 다른 학생을 골라도 섞이지 않게
+  const meta = buildRecordFromGrading(null);
+  const runId = ++gradingRunSeq;
   const student = getStudents().find(s => s.id === g.studentId);
   const cls = getClasses().find(c => c.id === g.classId);
   const book = getBooks().find(b => b.id === g.bookId);
@@ -2744,9 +2747,20 @@ async function runGrading() {
                                  MODE_PROMPT_ADDON[g.mode] || '');
 
     const result = await callClaudeAPI(apiKey, prompt, g.photos);
-    renderGradingResult(result);
+    // 성공 즉시 기록에 저장 — [저장]을 누르기 전에 새로고침·화면 이동해도 남는다
+    const rec = { ...meta, savedAt: new Date().toISOString(), result };
+    const saved = upsertHistory(rec);
+    updateHomeStats(); renderTodayHistory();
+    if (runId !== gradingRunSeq) {   // 그 사이 다른 채점을 시작했다 — 화면은 건드리지 않는다
+      if (saved) showToast(`✓ ${rec.studentName || '?'} 채점 결과 저장됨`, 'ok');
+      return;
+    }
+    state.currentRecord = rec;
+    renderGradingResult(result, 'Result', rec);
+    markResultSaved(saved);
   } catch (err) {
     console.error('[runGrading]', err);
+    if (runId !== gradingRunSeq) { showToast('✗ 이전 채점 실패: ' + (err.message || err), 'err'); return; }
     document.getElementById('resultScore').textContent = '오류';
     const rawPreview = (window.__lastAIResponse || '').slice(0, 2000);
     document.getElementById('resultBody').innerHTML = `
@@ -2772,6 +2786,8 @@ async function runGrading() {
     showToast('✗ 채점 실패', 'err');
   }
 }
+
+let gradingRunSeq = 0;   // 가장 최근 runGrading 번호 — 늦게 끝난 앞 채점이 결과 화면을 덮지 않게
 
 // ── 채점 모드 ──
 // 저장값(book/habbang/atest)은 그대로 기록에 남긴다 — 화면 이름만 MODE_LABEL
@@ -3311,15 +3327,18 @@ function upsertHistory(rec) {
   return true;
 }
 
+// [✓ 확인 완료] — 결과는 채점 직후 이미 저장돼 있다. 여기선 마무리하고 홈으로.
+// 자동 저장이 실패했던 경우(저장 공간 부족 등)에만 같은 record.id로 한 번 더 저장을 시도한다.
 function saveResult() {
-  if (!state.currentResult) { showToast('저장할 결과가 없어요', 'err'); return; }
-  const rec = ensureCurrentRecord();
-  if (!upsertHistory(rec)) return;   // 결과 화면 유지
-  // 정리 토스트가 떴으면 덮어쓰지 않는다 (저장은 된 상태)
-  if (!lastHistTrim) showToast('✓ 저장되었습니다', 'ok');
-  setTimeout(goHome, 800);
+  const rec = state.currentResult ? ensureCurrentRecord() : null;
+  if (rec && !getHistoryRecord(rec.id) && !getDeleted().history.includes(rec.id)) {
+    if (!upsertHistory(rec)) return;   // 결과 화면 유지
+    markResultSaved(true);
+  }
+  goHome();
 }
 
+// result=null이면 채점 시작 시점의 학생·교재 정보만 담은 뼈대 (result는 성공 후 채운다)
 function buildRecordFromGrading(result) {
   const g = state.grading;
   const student = getStudents().find(s => s.id === g.studentId);
@@ -3407,9 +3426,12 @@ function reviewScores(result, rec) {
   return { total, first: base, real: cap(base + mis), done: cap(base + mis + fixed) };
 }
 
+// 결과는 자동 저장되므로 버튼은 늘 "확인 완료". 저장 실패 때만 다시 저장 시도 문구.
 function markResultSaved(saved) {
   const b = document.getElementById('btnSaveResult');
-  if (b) b.textContent = saved ? '✓ 저장됨 · 홈으로' : '✓ 저장';
+  if (!b) return;
+  const failed = !saved && !!state.currentResult;
+  b.textContent = failed ? '↻ 다시 저장 · 홈으로' : '✓ 확인 완료';
 }
 
 // ══════════════════════════════════════════════════════════════
