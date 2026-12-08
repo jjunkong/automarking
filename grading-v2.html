@@ -232,6 +232,10 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .job-st{font-size:12px;color:var(--t1);margin-top:6px;line-height:1.5;word-break:break-word}
 .job-btns{display:flex;gap:6px;margin-top:8px}
 .job-btns .btn{width:auto;flex:0 0 auto}
+select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
+.key-auto-tag{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;font-weight:600;color:var(--warn)}
+.key-auto-tag span{flex:1}
+.key-auto-tag .btn{width:auto;flex:0 0 auto;border-color:rgba(255,183,77,.5);color:var(--warn)}
 #pinInput{font-size:28px;letter-spacing:12px;text-align:center;font-family:monospace}
 #pinMsg{font-size:12px;min-height:18px;text-align:center;margin-top:8px;color:var(--t2)}
 #pinMsg.err{color:var(--err)}
@@ -729,9 +733,13 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 
       <label>정답표</label>
       <div class="row" style="margin-top:4px">
-        <select id="pickAnswerKey" onchange="onAnswerKeyChange()" style="flex:1">
+        <select id="pickAnswerKey" onchange="onAnswerKeyPicked()" style="flex:1">
           <option value="__none">정답표 없이 채점 (AI가 추론)</option>
         </select>
+      </div>
+      <div id="keyAutoTag" class="key-auto-tag" style="display:none">
+        <span>⚠ 자동 선택됨 — 맞는지 확인하세요</span>
+        <button class="btn btn-sm btn-o" onclick="confirmAutoKey()">맞아요</button>
       </div>
       <div class="row" style="margin-top:8px">
         <button class="btn btn-o btn-sm" style="width:auto;flex:0 0 auto" onclick="openKeyFromGrading()">+ 새 정답표</button>
@@ -2153,7 +2161,9 @@ function saveKey() {
     if (list.some(k => k.name === name)) {
       if (!confirm(`"${name}" 이름의 정답표가 이미 있어요. 새로 하나 더 만들까요?`)) return;
     }
-    list.unshift({ id: uid(), name, content, source, createdAt: Date.now(), updatedAt: Date.now() });
+    const newId = uid();
+    manualKeyIds.add(newId);   // 직접 만든 정답표 — 자동 선택 표시를 하지 않는다
+    list.unshift({ id: newId, name, content, source, createdAt: Date.now(), updatedAt: Date.now() });
   }
   setKeys(list);
   queueSync();
@@ -2370,6 +2380,7 @@ function resetGrading() {
     bookId: null, page: '',
     photos: [],
     answerKeyId: '__none', answerText: '',
+    answerKeyAuto: false,   // 앱이 자동으로 고른 정답표인지 (선생님이 확인 전)
   };
   document.getElementById('photoGrid').innerHTML = '';
   document.getElementById('photoCount').textContent = `0 / ${PHOTO_MAX}`;
@@ -2427,8 +2438,10 @@ function refreshGradingPickers() {
       '</optgroup>';
     selK.innerHTML = html;
     // 등록된 게 있으면 가장 최근 것을 기본 선택
-    selK.value = keys.some(k => k.id === prev) ? prev
-               : (prev === '__once' || prev === '__pick') ? prev : (keys.length ? keys[0].id : '__none');
+    const keepPrev = keys.some(k => k.id === prev) || prev === '__once' || prev === '__pick';
+    selK.value = keepPrev ? prev : (keys.length ? keys[0].id : '__none');
+    // 가장 최근 정답표를 대신 골랐으면 "자동 선택"으로 표시. 이번 세션에 직접 고른 적 있는 정답표는 제외.
+    if (!keepPrev && keys.length) state.grading.answerKeyAuto = true;
     onAnswerKeyChange();
   }
 }
@@ -2489,9 +2502,36 @@ function pickMode(mode) {
   updateStepIndicator();
 }
 
+// 정답표를 선생님이 직접 고른 기록 (앱을 닫을 때까지). 여기 있는 정답표는 자동 선택 표시를 하지 않는다.
+const manualKeyIds = new Set();
+
+// 드롭다운을 직접 바꿈 = 선생님이 고른 것
+function onAnswerKeyPicked() {
+  const v = document.getElementById('pickAnswerKey').value;
+  manualKeyIds.add(v);
+  state.grading.answerKeyAuto = false;
+  onAnswerKeyChange();
+}
+
+// 자동으로 잡힌 정답표가 맞을 때 — 같은 항목은 다시 골라도 change가 안 일어나서 버튼으로 확인
+function confirmAutoKey() {
+  manualKeyIds.add(state.grading.answerKeyId);
+  state.grading.answerKeyAuto = false;
+  onAnswerKeyChange();
+}
+
+function renderAutoKeyMark() {
+  const g = state.grading;
+  const isKey = getKeys().some(k => k.id === g.answerKeyId);
+  const auto = isKey && g.answerKeyAuto && !manualKeyIds.has(g.answerKeyId);
+  document.getElementById('pickAnswerKey').classList.toggle('key-auto', auto);
+  document.getElementById('keyAutoTag').style.display = auto ? '' : 'none';
+}
+
 function onAnswerKeyChange() {
   const v = document.getElementById('pickAnswerKey').value;
   state.grading.answerKeyId = v;
+  renderAutoKeyMark();
 
   const prev = document.getElementById('keyPreviewArea');
   const txt  = document.getElementById('answerTextArea');
@@ -2873,7 +2913,7 @@ async function runGrading() {
 function prepareNextStudent() {
   const g = state.grading;
   const keep = { classId: g.classId, mode: g.mode, bookId: g.bookId, page: g.page,
-                 answerKeyId: g.answerKeyId, answerText: g.answerText };
+                 answerKeyId: g.answerKeyId, answerKeyAuto: g.answerKeyAuto, answerText: g.answerText };
   resetGrading();
   Object.assign(state.grading, keep);
   refreshGradingPickers();
