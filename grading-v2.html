@@ -221,6 +221,17 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 #camFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 #camFlash.on{animation:camflash .25s ease-out}
 @keyframes camflash{from{opacity:.7}to{opacity:0}}
+.jobbar{display:flex;align-items:center;gap:8px;width:100%;margin-bottom:10px;padding:11px 14px;background:var(--b2);
+  border:1px solid rgba(29,185,84,.4);border-radius:var(--r);color:var(--t0);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
+.jobbar.err{border-color:rgba(255,183,77,.5)}
+.job-spin{display:inline-block;animation:spin 1.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.job-row{padding:10px 12px;background:var(--b2);border:1px solid var(--bo);border-radius:var(--r);margin-bottom:8px}
+.job-head{display:flex;align-items:center;gap:6px;font-size:14px}
+.job-sub{font-size:11px;color:var(--t2);margin-top:3px}
+.job-st{font-size:12px;color:var(--t1);margin-top:6px;line-height:1.5;word-break:break-word}
+.job-btns{display:flex;gap:6px;margin-top:8px}
+.job-btns .btn{width:auto;flex:0 0 auto}
 #pinInput{font-size:28px;letter-spacing:12px;text-align:center;font-family:monospace}
 #pinMsg{font-size:12px;min-height:18px;text-align:center;margin-top:8px;color:var(--t2)}
 #pinMsg.err{color:var(--err)}
@@ -281,6 +292,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 
 <!-- ══ SCREEN: HOME (채점 모드 기본) ══ -->
 <div class="screen active" id="scrHome">
+  <button class="jobbar" data-jobbar onclick="openJobs()" style="display:none"></button>
 
   <!-- Hero -->
   <div class="hero">
@@ -588,6 +600,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 
 <!-- ══ SCREEN: NEW GRADING (채점 플로우) ══ -->
 <div class="screen" id="scrNew">
+  <button class="jobbar" data-jobbar onclick="openJobs()" style="display:none"></button>
 
   <!-- Step indicator -->
   <div style="display:flex;gap:4px;margin-bottom:4px">
@@ -896,6 +909,24 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
   </div>
 </div>
 
+<!-- ══ MODAL: 채점 진행 목록 ══ -->
+<div class="modal" id="modalJobs">
+  <div class="modal-card" style="max-width:480px">
+    <div class="modal-top">
+      <div class="modal-title">채점 진행</div>
+      <button class="icon-btn" onclick="closeModal('modalJobs')">✕</button>
+    </div>
+    <div id="jobsList" style="max-height:60vh;overflow-y:auto"></div>
+    <div style="font-size:11px;color:var(--t2);margin-top:10px;line-height:1.5">
+      끝난 채점은 자동으로 기록에 저장돼요. 진행 중에 새로고침하면 대기 중인 채점이 사라져요.
+    </div>
+    <div class="row mt">
+      <button class="btn btn-o btn-sm" onclick="clearDoneJobs()">완료 항목 지우기</button>
+      <button class="btn btn-g btn-sm" onclick="closeModal('modalJobs')">닫기</button>
+    </div>
+  </div>
+</div>
+
 <!-- ══ MODAL: 관리 모드 비밀번호 ══ -->
 <div class="modal" id="modalPin">
   <div class="modal-card" style="max-width:340px">
@@ -1083,6 +1114,7 @@ let state = {
     answerText: '',         // '__once'일 때만 사용 (저장 안 됨)
   },
   currentResult: null,
+  jobs: [],                 // 채점 대기열 (메모리 전용 — 새로고침하면 사라짐, beforeunload로 경고)
   detailId: null,           // 기록 상세에 열린 record id
   currentRecord: null,      // 결과 화면의 record (재확인·설명 누르면 자동 저장)
 };
@@ -2716,6 +2748,21 @@ function updateStepIndicator() {
 // ══════════════════════════════════════════════════════════════
 // AI 채점 실행 — Claude Opus 5.5 Vision
 // ══════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════
+// 채점 대기열 — 폰 1대로 여러 학생을 연달아 넣는다
+//  · [AI 채점 시작] → 작업을 대기열에 넣고 바로 다음 학생 화면으로
+//  · 동시 실행 1건 (순차) — API 제한·폰 메모리
+//  · 사진을 든 작업(대기·채점 중·실패)은 최대 JOB_MAX건 — 사진 20장 × 3건이면 base64만 수십 MB
+//  · 학생·교재·정답표는 넣는 순간 작업에 복사 (프롬프트까지 완성해 둔다) — 다음 학생을 골라도 앞 작업은 그대로
+//  · 끝나면 바로 기록에 저장 (record id는 넣을 때 정해 둬서 다시 시도·다시 저장해도 한 건)
+// ══════════════════════════════════════════════════════════════
+const JOB_MAX = 3;
+let jobRunning = false;
+let jobTicker = null;
+
+const jobHoldsPhotos = j => j.status === 'queued' || j.status === 'running' || j.status === 'error';
+const jobPending = j => jobHoldsPhotos(j) || (j.status === 'done' && !j.saved);
+
 async function runGrading() {
   const g = state.grading;
   g.bookId = document.getElementById('pickBook').value || null;
@@ -2732,85 +2779,250 @@ async function runGrading() {
 
   // 사진 처리 중이면 아직 다 안 들어온 것 — 그대로 보내면 몇 장이 빠진다
   if (photoBusy > 0) { showToast('사진 처리 중이에요. 잠시 후 다시 눌러주세요', 'err'); return; }
+  if (!g.photos.length) { showToast('답안지 사진을 올려주세요', 'err'); return; }
   const totalB64 = g.photos.reduce((s, p) => s + (p.size || b64Len(p.dataUrl)), 0);
   if (totalB64 > PHOTO_TOTAL_MAX_B64) {
     showToast(`사진 용량이 너무 커요 (${fmtMB(totalB64)} / 최대 ${fmtMB(PHOTO_TOTAL_MAX_B64)}). 몇 장 줄여주세요`, 'err');
     return;
   }
+  if (state.jobs.filter(jobHoldsPhotos).length >= JOB_MAX) {
+    showToast('앞 채점이 끝나면 추가할 수 있어요 (최대 3건)', 'err');
+    return;   // 지금 화면·사진은 그대로 둔다
+  }
 
-  showScreen('Result');
-  // 새 채점: 이전 결과·record를 비운다 (실패 시 이전 학생 결과가 저장되는 것 방지)
-  state.currentResult = null;
-  state.currentRecord = null;
-  markResultSaved(false);
-  // 기록에 들어갈 학생·교재 정보는 지금 찍어 둔다 — 채점 도중 다른 학생을 골라도 섞이지 않게
-  const meta = buildRecordFromGrading(null);
-  const runId = ++gradingRunSeq;
-  const student = getStudents().find(s => s.id === g.studentId);
-  const cls = getClasses().find(c => c.id === g.classId);
-  const book = getBooks().find(b => b.id === g.bookId);
-  document.getElementById('resultTitle').textContent = `${student?.name || '?'} 채점 결과`;
-  document.getElementById('resultMeta').textContent = `${cls?.name || ''} · ${MODE_LABEL[g.mode] || g.mode || ''} · ${new Date().toLocaleString('ko-KR')}`;
-  document.getElementById('resultScore').textContent = '채점 중';
-  document.getElementById('cardUnc').style.display = 'none';
-  document.getElementById('cardPattern').style.display = 'none';
-  document.getElementById('resultBody').innerHTML = `
-    <div class="empty">
-      <div class="empty-ic" style="animation:spin 1.6s linear infinite;display:inline-block">⚙</div>
-      <div style="margin-top:10px">사진 ${g.photos.length}장 분석 중... (${estimateGradingText(g.photos.length)})</div>
-      <div style="font-size:11px;color:var(--t2);margin-top:6px">Claude Opus 5.5가 꼼꼼히 채점하고 있어요</div>
-    </div>
-    <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
-  `;
-
+  // 모드별 프롬프트 — 세 모드 모두 일반 채점 프롬프트 + 모드 블록(MODE_PROMPT_ADDON)
+  let prompt;
   try {
-    // 모드별 프롬프트 — 세 모드 모두 일반 채점 프롬프트 + 모드 블록(MODE_PROMPT_ADDON)
     if (!(g.mode in MODE_LABEL)) throw new Error('알 수 없는 채점 모드: ' + g.mode);
-    const prompt = withModeAddon(buildBookPrompt(student, book, g.page, resolveAnswerKey(), g.photos.length),
-                                 MODE_PROMPT_ADDON[g.mode] || '');
+    const student = getStudents().find(s => s.id === g.studentId);
+    const book = getBooks().find(b => b.id === g.bookId);
+    prompt = withModeAddon(buildBookPrompt(student, book, g.page, resolveAnswerKey(), g.photos.length),
+                           MODE_PROMPT_ADDON[g.mode] || '');
+  } catch (e) {
+    showToast('✗ ' + (e.message || e), 'err');
+    return;
+  }
 
-    const result = await callClaudeAPI(apiKey, prompt, g.photos);
-    // 성공 즉시 기록에 저장 — [저장]을 누르기 전에 새로고침·화면 이동해도 남는다
-    const rec = { ...meta, savedAt: new Date().toISOString(), result };
-    const saved = upsertHistory(rec);
-    updateHomeStats(); renderTodayHistory();
-    if (runId !== gradingRunSeq) {   // 그 사이 다른 채점을 시작했다 — 화면은 건드리지 않는다
-      if (saved) showToast(`✓ ${rec.studentName || '?'} 채점 결과 저장됨`, 'ok');
-      return;
+  // 지금 시점의 학생·교재 정보 (기록 뼈대)
+  const meta = buildRecordFromGrading(null);
+  const job = {
+    id: uid(),
+    recordId: meta.id,
+    studentId: meta.studentId, studentName: meta.studentName,
+    classId: meta.classId, className: meta.className,
+    bookId: meta.bookId, bookTitle: meta.bookTitle, page: meta.page,
+    mode: meta.mode,
+    answerKeyId: meta.answerKeyId, answerKeyName: meta.answerKeyName,
+    prompt,
+    photos: g.photos.slice(),
+    photoCount: g.photos.length,
+    status: 'queued', result: null, error: null, raw: '',
+    createdAt: Date.now(), startedAt: null, finishedAt: null,
+    saved: false, record: null,
+  };
+  state.jobs.push(job);
+
+  const ahead = state.jobs.filter(j => j !== job && (j.status === 'queued' || j.status === 'running')).length;
+  showToast(ahead ? `${job.studentName || '?'} 대기열에 추가 (앞에 ${ahead}건) — 다음 학생을 고르세요`
+                  : `${job.studentName || '?'} 채점 시작 — 다음 학생을 고르세요`, 'ok');
+  prepareNextStudent();
+  renderJobs();
+  processQueue();
+}
+
+// 다음 학생: 학생·사진만 비우고 반·유형·교재·페이지·정답표는 그대로 (같은 반은 보통 같은 숙제)
+function prepareNextStudent() {
+  const g = state.grading;
+  const keep = { classId: g.classId, mode: g.mode, bookId: g.bookId, page: g.page,
+                 answerKeyId: g.answerKeyId, answerText: g.answerText };
+  resetGrading();
+  Object.assign(state.grading, keep);
+  refreshGradingPickers();
+  if (keep.mode) pickMode(keep.mode);
+  const at = document.getElementById('answerText');
+  if (at) at.value = keep.answerText || '';
+  renderPhotoGrid('answer');
+  updateStepIndicator();
+  window.scrollTo(0, 0);
+}
+
+async function processQueue() {
+  if (jobRunning) return;
+  const job = state.jobs.find(j => j.status === 'queued');
+  if (!job) { stopJobTicker(); renderJobs(); return; }
+  jobRunning = true;
+  job.status = 'running';
+  job.startedAt = Date.now();
+  job.error = null;
+  startJobTicker();
+  renderJobs();
+  try {
+    const apiKey = getApiKey();
+    if (!apiKey) throw new Error('Claude API 키가 없어요 — 설정에서 입력해주세요');
+    window.__lastAIResponse = '';
+    const result = await callClaudeAPI(apiKey, job.prompt, job.photos);
+    job.result = result;
+    job.status = 'done';
+    job.finishedAt = Date.now();
+    job.photos = null;   // 사진 메모리 해제 (결과는 기록에 있다)
+    if (saveJobRecord(job)) {
+      showToast(`✓ ${job.studentName || '?'} 채점 완료 (${result.score ?? 0}/${result.total ?? 0})`, 'ok');
+    } else {
+      showToast(`⚠ ${job.studentName || '?'} 채점은 끝났지만 저장 실패 — 진행 목록에서 다시 저장`, 'err');
     }
-    state.currentRecord = rec;
-    renderGradingResult(result, 'Result', rec);
-    markResultSaved(saved);
   } catch (err) {
-    console.error('[runGrading]', err);
-    if (runId !== gradingRunSeq) { showToast('✗ 이전 채점 실패: ' + (err.message || err), 'err'); return; }
-    document.getElementById('resultScore').textContent = '오류';
-    const rawPreview = (window.__lastAIResponse || '').slice(0, 2000);
-    document.getElementById('resultBody').innerHTML = `
-      <div style="padding:16px">
-        <div style="text-align:center;margin-bottom:14px">
-          <div style="font-size:30px;color:var(--err)">⚠</div>
-          <div style="color:var(--err);font-weight:700;margin-top:6px">채점 실패</div>
-        </div>
-        <div style="padding:10px 12px;background:rgba(255,77,77,.08);border:1px solid rgba(255,77,77,.25);border-radius:var(--r);font-size:12px;color:var(--t0);line-height:1.5;margin-bottom:12px">
-          ${esc(err.message || String(err))}
-        </div>
-        ${rawPreview ? `
-          <details style="margin-top:10px">
-            <summary style="cursor:pointer;font-size:12px;color:var(--t2);padding:6px 0">🔍 AI 응답 원문 보기 (진단용)</summary>
-            <pre style="margin-top:8px;padding:10px;background:var(--b2);border:1px solid var(--bo);border-radius:var(--r);font-size:11px;color:var(--t1);line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:300px;overflow-y:auto">${esc(rawPreview)}</pre>
-          </details>
-        ` : ''}
-        <div style="margin-top:14px">
-          <button class="btn btn-o" onclick="goBack()">← 뒤로</button>
-        </div>
-      </div>
-    `;
-    showToast('✗ 채점 실패', 'err');
+    // 그 작업만 실패 처리. 사진은 남겨서 [다시 시도] 가능
+    console.warn('[grading job]', err);
+    job.status = 'error';
+    job.error = err.message || String(err);
+    job.raw = (window.__lastAIResponse || '').slice(0, 2000);
+    showToast(`✗ ${job.studentName || '?'} 채점 실패 — 진행 목록에서 다시 시도`, 'err');
+  } finally {
+    jobRunning = false;
+    renderJobs();
+    processQueue();
   }
 }
 
-let gradingRunSeq = 0;   // 가장 최근 runGrading 번호 — 늦게 끝난 앞 채점이 결과 화면을 덮지 않게
+// 결과를 기록에 저장 — 같은 recordId로 덮어쓰므로 여러 번 불러도 한 건
+function saveJobRecord(job) {
+  const now = new Date();
+  const rec = {
+    id: job.recordId,
+    savedAt: now.toISOString(),
+    date: now.toLocaleDateString('ko-KR'),
+    classId: job.classId, className: job.className,
+    studentId: job.studentId, studentName: job.studentName,
+    bookId: job.bookId, bookTitle: job.bookTitle, page: job.page,
+    mode: job.mode,
+    answerKeyId: job.answerKeyId, answerKeyName: job.answerKeyName,
+    result: job.result,
+  };
+  job.record = rec;
+  job.saved = upsertHistory(rec);
+  updateHomeStats();
+  renderTodayHistory();
+  return job.saved;
+}
+
+function retryJob(id) {
+  const job = state.jobs.find(j => j.id === id);
+  if (!job) return;
+  if (job.status === 'error') {
+    job.status = 'queued';
+    job.error = null;
+    job.raw = '';
+    processQueue();
+  } else if (job.status === 'done' && !job.saved) {
+    if (saveJobRecord(job)) showToast(`✓ ${job.studentName || '?'} 저장됨`, 'ok');
+  }
+  renderJobs();
+}
+
+function removeJob(id) {
+  const job = state.jobs.find(j => j.id === id);
+  if (!job || job.status === 'running') return;
+  if (jobPending(job) && !confirm(`${job.studentName || '?'} 채점을 목록에서 지울까요?\n사진과 결과가 사라집니다.`)) return;
+  state.jobs = state.jobs.filter(j => j !== job);
+  renderJobs();
+}
+
+function clearDoneJobs() {
+  state.jobs = state.jobs.filter(j => !(j.status === 'done' && j.saved));
+  renderJobs();
+}
+
+// 끝난 작업 결과 열기 — 기록에 저장된 최신본(재확인·설명 포함)을 결과 화면에
+function openJobResult(id) {
+  const job = state.jobs.find(j => j.id === id);
+  if (!job || job.status !== 'done') return;
+  const rec = getHistoryRecord(job.recordId) || job.record;
+  if (!rec) { showToast('기록을 찾을 수 없어요', 'err'); return; }
+  closeModal('modalJobs');
+  state.currentRecord = rec;
+  state.currentResult = rec.result;
+  document.getElementById('resultTitle').textContent = `${rec.studentName || '?'} 채점 결과`;
+  document.getElementById('resultMeta').textContent =
+    [rec.className, MODE_LABEL[rec.mode] || rec.mode, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
+  renderGradingResult(rec.result, 'Result', rec);
+  markResultSaved(!!getHistoryRecord(rec.id));
+  showScreen('Result');
+}
+
+function openJobs() {
+  document.getElementById('modalJobs').classList.add('show');
+  renderJobs();
+}
+
+function fmtElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function jobStatusHtml(j) {
+  if (j.status === 'queued') return `<span class="badge">대기</span>`;
+  if (j.status === 'running') return `<span class="job-spin">⚙</span> 사진 ${j.photoCount}장 분석 중... (${estimateGradingText(j.photoCount)}) · ${fmtElapsed(Date.now() - j.startedAt)} 경과`;
+  if (j.status === 'error') return `<span style="color:var(--err)">✗ 실패: ${esc(j.error || '')}</span>`;
+  const r = j.result || {};
+  return j.saved ? `<span style="color:var(--g)">✓ 완료 ${r.score ?? 0}/${r.total ?? 0}</span>`
+                 : `<span style="color:var(--warn)">⚠ 완료 ${r.score ?? 0}/${r.total ?? 0} · 저장 실패</span>`;
+}
+
+function jobRowHtml(j) {
+  const sub = [MODE_LABEL[j.mode] || j.mode, j.bookTitle, j.page, `사진 ${j.photoCount}장`].filter(Boolean).join(' · ');
+  let btns = '';
+  if (j.status === 'done' && j.saved) btns = `<button class="btn btn-sm btn-g" onclick="openJobResult('${j.id}')">결과 보기</button>`;
+  if (j.status === 'done' && !j.saved) btns = `<button class="btn btn-sm btn-g" onclick="retryJob('${j.id}')">다시 저장</button>
+    <button class="btn btn-sm btn-o" onclick="openJobResult('${j.id}')">결과 보기</button>`;
+  if (j.status === 'error') btns = `<button class="btn btn-sm btn-g" onclick="retryJob('${j.id}')">다시 시도</button>
+    <button class="btn btn-sm btn-r" onclick="removeJob('${j.id}')">삭제</button>`;
+  if (j.status === 'queued') btns = `<button class="btn btn-sm btn-r" onclick="removeJob('${j.id}')">취소</button>`;
+  return `<div class="job-row" data-job="${j.id}" data-status="${j.status}">
+    <div class="job-head"><b>${esc(j.studentName || '?')}</b>${j.className ? ` <span class="badge">${esc(j.className)}</span>` : ''}</div>
+    <div class="job-sub">${esc(sub)}</div>
+    <div class="job-st">${jobStatusHtml(j)}</div>
+    ${btns ? `<div class="job-btns">${btns}</div>` : ''}
+  </div>`;
+}
+
+function jobBarText() {
+  const n = s => state.jobs.filter(j => j.status === s).length;
+  const parts = [];
+  if (n('running')) parts.push(`채점 중 ${n('running')}건`);
+  if (n('queued')) parts.push(`대기 ${n('queued')}건`);
+  if (n('error')) parts.push(`실패 ${n('error')}건`);
+  if (n('done')) parts.push(`완료 ${n('done')}건`);
+  return parts.join(' · ');
+}
+
+function renderJobs() {
+  const txt = jobBarText();
+  const busy = state.jobs.some(j => j.status === 'running' || j.status === 'queued');
+  const bad = state.jobs.some(j => j.status === 'error' || (j.status === 'done' && !j.saved));
+  document.querySelectorAll('[data-jobbar]').forEach(el => {
+    el.style.display = state.jobs.length ? '' : 'none';
+    el.classList.toggle('err', bad);
+    el.innerHTML = `<span class="${busy ? 'job-spin' : ''}">${busy ? '⚙' : (bad ? '⚠' : '✓')}</span><span style="flex:1">${txt}</span><span style="color:var(--t2)">목록 ›</span>`;
+  });
+  const modal = document.getElementById('modalJobs');
+  if (modal && modal.classList.contains('show')) {
+    document.getElementById('jobsList').innerHTML = state.jobs.length
+      ? state.jobs.map(jobRowHtml).join('')
+      : `<div class="empty"><div class="empty-ic">🌱</div>진행 중인 채점이 없어요</div>`;
+  }
+}
+
+function startJobTicker() {
+  if (!jobTicker) jobTicker = setInterval(renderJobs, 1000);   // 경과 시간 갱신
+}
+function stopJobTicker() {
+  if (jobTicker) { clearInterval(jobTicker); jobTicker = null; }
+}
+
+// 새로고침·창 닫기 → 대기·채점 중·실패(사진 보관)·저장 못 한 작업이 날아간다
+window.addEventListener('beforeunload', e => {
+  if (state.jobs.some(jobPending)) { e.preventDefault(); e.returnValue = ''; }
+});
 
 // ── 채점 모드 ──
 // 저장값(book/habbang/atest)은 그대로 기록에 남긴다 — 화면 이름만 MODE_LABEL
