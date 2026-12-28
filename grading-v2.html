@@ -140,7 +140,7 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .lst-main{flex:1;min-width:0}
 .lst-name{font-size:13px;font-weight:600}
 .lst-sub{font-size:10px;color:var(--t2);margin-top:2px}
-/* 홈 "오늘 채점" — 한 줄 요약 행 (이름 · 반 · 교재 · 점수) */
+/* 홈 "오늘 채점" — 한 줄 요약 행 (이름 · 반 · 시험 · 점수) */
 .lst-row.today-row{display:grid;grid-template-columns:minmax(0,5em) minmax(0,4.5em) minmax(0,1fr) auto;
   gap:8px;padding:8px 12px;font-size:13px}
 .today-row>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -148,6 +148,17 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .today-row .tr-cls,.today-row .tr-book{color:var(--t2);font-size:12px}
 .today-more{display:block;margin:8px 0 0 auto;background:none;border:none;color:var(--g);
   font:inherit;font-size:12px;font-weight:600;padding:4px 2px;cursor:pointer}
+
+/* ── 칩 (시험 종류 · 반 필터) ── */
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:8px 13px;border-radius:16px;font-size:12px;font-weight:600;
+  background:transparent;border:1px solid var(--bm);color:var(--t1)}
+.chip.on{background:var(--gl);border-color:var(--g);color:var(--g)}
+/* 결과 화면의 시험 종류·챕터 (눌러서 수정) */
+.info-edit{display:flex;align-items:center;gap:8px;width:100%;margin-bottom:10px;padding:9px 12px;background:var(--b2);
+  border:1px solid var(--bo);border-radius:var(--r);color:var(--t0);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.info-edit>span:first-child{flex:1;min-width:0;word-break:break-word}
+.info-edit .none{color:var(--t2)}
 
 /* ── PHOTO GRID ── */
 .photo-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
@@ -690,17 +701,22 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
   <div class="card" id="cardBook" style="display:none">
     <div class="ch">
       <div>
-        <div class="ct">③ 교재 (선택)</div>
+        <div class="ct">③ 시험 종류·교재 (선택)</div>
         <div class="cd">반복 교재는 미리 등록하면 편해요</div>
       </div>
     </div>
     <div class="cb">
+      <label>시험 종류</label>
+      <div class="chips" id="pickTestType"></div>
+      <div class="sp"></div>
+      <label>교재 · 챕터</label>
       <select id="pickBook">
         <option value="">교재 선택 (선택사항)</option>
       </select>
       <div class="sp"></div>
       <div class="row">
-        <input type="text" id="pickPage" placeholder="페이지 (예: p.121~125)" style="flex:1">
+        <input type="text" id="pickPage" list="chapterList" autocomplete="off" placeholder="챕터·범위 (예: 수동태, 11강)" style="flex:1">
+        <datalist id="chapterList"></datalist>
         <button class="btn btn-sm btn-o" style="flex:0 0 auto;width:auto" onclick="openQuickAddBook()">+ 새 교재</button>
       </div>
     </div>
@@ -923,6 +939,25 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
   </div>
 </div>
 
+<!-- ══ MODAL: 시험 종류·챕터 수정 ══ -->
+<div class="modal" id="modalInfo">
+  <div class="modal-card">
+    <div class="modal-top">
+      <div class="modal-title">✎ 시험 정보 수정</div>
+      <button class="icon-btn" onclick="closeModal('modalInfo')">✕</button>
+    </div>
+    <label>시험 종류</label>
+    <div class="chips" id="infoTestType"></div>
+    <div class="sp"></div>
+    <label>챕터·범위</label>
+    <input type="text" id="infoPage" list="chapterList" autocomplete="off" placeholder="예: 수동태, 11강">
+    <div class="row mt">
+      <button class="btn btn-o" onclick="closeModal('modalInfo')">취소</button>
+      <button class="btn btn-g" onclick="saveInfo()">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- ══ MODAL: 채점 진행 목록 ══ -->
 <div class="modal" id="modalJobs">
   <div class="modal-card" style="max-width:480px">
@@ -1125,7 +1160,8 @@ let state = {
     studentId: null,
     mode: null,             // 'book' | 'habbang' | 'atest'
     bookId: null,
-    page: '',
+    page: '',               // 화면 이름은 "챕터·범위" (기존 기록 호환 때문에 필드명 유지)
+    testType: '',           // TEST_TYPES 중 하나 | ''
     photos: [],             // {id, dataUrl, name, size}
     answerKeyId: '__none',  // 등록된 정답표 id | '__none' | '__once'
     answerText: '',         // '__once'일 때만 사용 (저장 안 됨)
@@ -2371,7 +2407,7 @@ function closeModal(id) { document.getElementById(id).classList.remove('show'); 
 function startNewGrading() {
   resetGrading();
   gradingClassAnchor = null;
-  document.getElementById('pickPage').value = '';   // 지난 채점의 페이지가 남지 않게
+  document.getElementById('pickPage').value = '';   // 지난 채점의 챕터가 남지 않게
   showScreen('New');
   refreshGradingPickers();
   updateStepIndicator();
@@ -2380,7 +2416,7 @@ function startNewGrading() {
 function resetGrading() {
   state.grading = {
     classId: null, studentId: null, mode: null,
-    bookId: null, page: '',
+    bookId: null, page: '', testType: '',
     photos: [],
     answerKeyId: '__none', answerText: '',
     answerKeyAuto: false,   // 앱이 자동으로 고른 정답표인지 (선생님이 확인 전)
@@ -2388,6 +2424,7 @@ function resetGrading() {
   document.getElementById('photoGrid').innerHTML = '';
   document.getElementById('photoCount').textContent = `0 / ${PHOTO_MAX}`;
   document.getElementById('photoSize').textContent = '';
+  renderTestTypeChips();
   document.getElementById('cardBook').style.display = 'none';
   document.getElementById('cardPhoto').style.display = 'none';
   document.getElementById('btnGrade').disabled = true;
@@ -2399,7 +2436,7 @@ function resetGrading() {
 // 채점 화면에서 바로 정답표 만들기
 function openKeyFromGrading() {
   openKeyModal();
-  // 교재/페이지를 힌트 초안으로
+  // 교재/챕터를 힌트 초안으로
   const book = getBooks().find(b => b.id === document.getElementById('pickBook').value);
   const page = document.getElementById('pickPage').value.trim();
   const draft = [book?.title, page].filter(Boolean).join(' ');
@@ -2410,6 +2447,8 @@ function openKeyFromGrading() {
 }
 
 function refreshGradingPickers() {
+  renderTestTypeChips();
+  fillChapterList();
   const classes = getClasses();
   const selC = document.getElementById('pickClass');
   selC.innerHTML = '<option value="">반 선택</option>' + classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
@@ -2448,14 +2487,14 @@ function refreshGradingPickers() {
   }
 }
 
-// 지금 고른 교재·페이지·정답표가 어느 반 것인지. 다른 반으로 바꾸면 그 셋을 비운다 —
+// 지금 고른 교재·시험 종류·챕터·정답표가 어느 반 것인지. 다른 반으로 바꾸면 모두 비운다 —
 // 그대로 두면 다른 반 정답표로 채점돼 점수가 통째로 틀리는데, 선생님은 이유를 알 수 없다.
 // (반 → "반 선택" → 다른 반으로 가도 잡히도록 빈 선택에서는 갱신하지 않는다)
 let gradingClassAnchor = null;
 
 function clearBookAndKey() {
   const g = state.grading;
-  g.bookId = null; g.page = ''; g.answerKeyId = '__pick'; g.answerText = '';
+  g.bookId = null; g.page = ''; g.testType = ''; g.answerKeyId = '__pick'; g.answerText = '';
   document.getElementById('pickBook').value = '';
   document.getElementById('pickPage').value = '';
   const at = document.getElementById('answerText');
@@ -2472,7 +2511,7 @@ function onPickClass() {
     if (changed) {
       state.grading.studentId = null;
       clearBookAndKey();   // 안에서 refreshGradingPickers → onPickClass 재호출 (같은 반이라 여기로 안 온다)
-      showToast('반이 바뀌어 교재·페이지·정답표를 비웠어요. 다시 골라주세요');
+      showToast('반이 바뀌어 교재·시험 종류·챕터·정답표를 비웠어요. 다시 골라주세요');
       return;
     }
   }
@@ -2494,6 +2533,134 @@ function onPickClass() {
 function onPickStudent() {
   state.grading.studentId = document.getElementById('pickStudent').value;
   updateStepIndicator();
+}
+
+// ── 시험 종류 · 챕터 ──
+// 챕터는 record.page에 저장한다 (옛 기록 호환 — 필드명을 바꾸지 말 것)
+const TEST_TYPES = ['확인테스트', '복습테스트', '숙제', '기타'];
+
+function testTypeChipsHtml(value, fn) {
+  return TEST_TYPES.map(t => `<button type="button" class="chip${t === value ? ' on' : ''}" onclick="${fn}('${t}')">${t}</button>`).join('');
+}
+
+function renderTestTypeChips() {
+  document.getElementById('pickTestType').innerHTML = testTypeChipsHtml(state.grading.testType, 'pickTestType');
+}
+
+// 같은 칩을 다시 누르면 해제 (빈칸 허용)
+function pickTestType(t) {
+  state.grading.testType = state.grading.testType === t ? '' : t;
+  renderTestTypeChips();
+}
+
+// 과거에 쓴 챕터 — 최근순, 중복 없이
+function pastChapters() {
+  const seen = new Set();
+  sortHistDesc(getLS(LS.history, [])).forEach(h => {
+    const p = String((h && h.page) || '').trim();
+    if (p) seen.add(p);
+  });
+  return Array.from(seen);
+}
+
+function fillChapterList() {
+  document.getElementById('chapterList').innerHTML =
+    pastChapters().slice(0, 50).map(c => `<option value="${esc(c)}"></option>`).join('');
+}
+
+// AI가 뽑은 챕터가 과거 챕터를 "포함"하면 그 과거 값으로 맞춘다 ("Chapter 5 수동태" → "수동태").
+// 다른 챕터가 합쳐지면 집계가 망가지므로, 낱말·숫자가 온전히 들어 있을 때만 인정한다:
+//   "11강"⊅"1강", "조동사"⊅"동사", "DAY 3-5"⊅"DAY 3", "수동태, 분사"⊅"수동태"
+function matchPastChapter(raw, past) {
+  const text = String(raw || '').trim();
+  const low = text.toLowerCase();
+  const isWord = c => !!c && /[\p{L}\p{N}]/u.test(c);
+  const holds = p => {
+    const key = p.toLowerCase();
+    for (let i = low.indexOf(key); i >= 0; i = low.indexOf(key, i + 1)) {
+      const before = low.slice(0, i), after = low.slice(i + key.length);
+      if (isWord(before.slice(-1)) || isWord(after[0])) continue;
+      if (/[,/·+&~]\s*$/.test(before) || /^\s*[,/·+&~]/.test(after)) continue;            // 챕터 여러 개
+      if (/(^|\s)(및|and)\s*$/.test(before) || /^\s*(및|and)(\s|$)/.test(after)) continue;
+      if ((/^\d/.test(key) && /\d\s*[-–—.]\s*$/.test(before)) || /^\s*[-–—.]\s*\d/.test(after)) continue;  // 범위·소수점 번호
+      return true;
+    }
+    return false;
+  };
+  // 쪽수·숫자뿐인 옛 값("p.121~125", "12")은 챕터 이름이 아니므로 맞출 대상에서 뺀다
+  const usable = p => /\p{L}/u.test(p) && !/^(p{1,2}\.?\s*\d|\d[\d\s~.,-]*(p|쪽|페이지)$)/i.test(p);
+  const hits = past.filter(p => p.toLowerCase() === low || (usable(p) && holds(p)));
+  return hits.sort((a, b) => b.length - a.length)[0] || text;   // 여러 개면 가장 긴(구체적인) 것
+}
+
+// 선생님이 비워 둔 칸만 AI가 읽은 값으로 채운다. 채운 칸은 aiFilled에 표시.
+function applyAiMeta(job) {
+  const m = (job.result && typeof job.result.meta === 'object' && job.result.meta) || {};
+  const chapter = typeof m.chapter === 'string' ? m.chapter.trim().slice(0, 60) : '';
+  const type = typeof m.testType === 'string' ? m.testType.replace(/\s/g, '') : '';
+  const filled = {};
+  if (!job.page && chapter) { job.page = matchPastChapter(chapter, pastChapters()); filled.page = true; }
+  if (!job.testType && TEST_TYPES.includes(type)) { job.testType = type; filled.testType = true; }
+  if (Object.keys(filled).length) job.aiFilled = filled;
+}
+
+// 목록에 보일 이름: "확인테스트 · 수동태" / "하빵 · 11강" / "단어시험 · DAY 3-5"
+// 시험 종류가 없는 옛 일반 기록은 교재 제목을 앞에 둔다. 둘 다 비면 교재 제목이나 모드 이름.
+// withBook: 자리가 넉넉한 곳에서 교재 제목까지 붙인다
+function testLabel(h, withBook) {
+  const type = h.testType || '', page = h.page || '', book = h.bookTitle || '';
+  const mode = MODE_LABEL[h.mode] || h.mode || '';
+  if (!type && !page) return (withBook ? [mode, book].filter(Boolean).join(' · ') : (book || mode)) || '교재 없음';
+  const special = h.mode && h.mode !== 'book';
+  const head = special ? mode : (type || book);
+  const tail = special ? (page || type) : page;
+  return [head, tail, withBook && book !== head ? book : ''].filter(Boolean).join(' · ');
+}
+
+// 결과·기록 상세의 [시험 종류 · 챕터 ✎] 줄
+function infoEditHtml(screen, rec) {
+  if (!rec) return '';
+  const ai = rec.aiFilled || {};
+  const part = (v, byAi, empty) => v
+    ? `${esc(v)}${byAi ? ' <span class="badge o">AI</span>' : ''}` : `<span class="none">${empty}</span>`;
+  return `<button class="info-edit" onclick="openInfoEdit('${screen}')" title="시험 종류·챕터 수정">
+    <span>${part(rec.testType, ai.testType, '시험 종류 없음')} · ${part(rec.page, ai.page, '챕터 없음')}</span><span>✎</span></button>`;
+}
+
+const infoEdit = { screen: null, testType: '' };
+
+function openInfoEdit(screen) {
+  const rec = getViewRecord(screen, true);
+  if (!rec) { showToast('기록을 찾을 수 없어요', 'err'); return; }
+  infoEdit.screen = screen;
+  infoEdit.testType = rec.testType || '';
+  fillChapterList();
+  document.getElementById('infoPage').value = rec.page || '';
+  document.getElementById('infoTestType').innerHTML = testTypeChipsHtml(infoEdit.testType, 'pickInfoType');
+  document.getElementById('modalInfo').classList.add('show');
+}
+
+function pickInfoType(t) {
+  infoEdit.testType = infoEdit.testType === t ? '' : t;
+  document.getElementById('infoTestType').innerHTML = testTypeChipsHtml(infoEdit.testType, 'pickInfoType');
+}
+
+function saveInfo() {
+  const page = document.getElementById('infoPage').value.trim();
+  const testType = infoEdit.testType;
+  const ok = mutateViewRecord(infoEdit.screen, rec => {
+    rec.page = page;
+    rec.testType = testType;
+    delete rec.aiFilled;   // 선생님이 확인한 값
+    // 진행 목록에도 같은 값
+    const job = state.jobs.find(j => j.recordId === rec.id);
+    if (job) { job.page = page; job.testType = testType; delete job.aiFilled; }
+  });
+  if (!ok) return;
+  closeModal('modalInfo');
+  renderTodayHistory();
+  renderHistoryList();
+  showToast('✓ 수정했어요', 'ok');
 }
 
 function pickMode(mode) {
@@ -2889,7 +3056,7 @@ async function runGrading() {
     recordId: meta.id,
     studentId: meta.studentId, studentName: meta.studentName,
     classId: meta.classId, className: meta.className,
-    bookId: meta.bookId, bookTitle: meta.bookTitle, page: meta.page,
+    bookId: meta.bookId, bookTitle: meta.bookTitle, page: meta.page, testType: meta.testType,
     mode: meta.mode,
     answerKeyId: meta.answerKeyId, answerKeyName: meta.answerKeyName,
     prompt,
@@ -2909,10 +3076,10 @@ async function runGrading() {
   processQueue();
 }
 
-// 다음 학생: 학생·사진만 비우고 반·유형·교재·페이지·정답표는 그대로 (같은 반은 보통 같은 숙제)
+// 다음 학생: 학생·사진만 비우고 반·유형·교재·시험 종류·챕터·정답표는 그대로 (같은 반은 보통 같은 숙제)
 function prepareNextStudent() {
   const g = state.grading;
-  const keep = { classId: g.classId, mode: g.mode, bookId: g.bookId, page: g.page,
+  const keep = { classId: g.classId, mode: g.mode, bookId: g.bookId, page: g.page, testType: g.testType,
                  answerKeyId: g.answerKeyId, answerKeyAuto: g.answerKeyAuto, answerText: g.answerText };
   resetGrading();
   Object.assign(state.grading, keep);
@@ -2941,6 +3108,7 @@ async function processQueue() {
     window.__lastAIResponse = '';
     const result = await callClaudeAPI(apiKey, job.prompt, job.photos);
     job.result = result;
+    applyAiMeta(job);
     job.status = 'done';
     job.finishedAt = Date.now();
     job.photos = null;   // 사진 메모리 해제 (결과는 기록에 있다)
@@ -2972,7 +3140,8 @@ function saveJobRecord(job) {
     date: now.toLocaleDateString('ko-KR'),
     classId: job.classId, className: job.className,
     studentId: job.studentId, studentName: job.studentName,
-    bookId: job.bookId, bookTitle: job.bookTitle, page: job.page,
+    bookId: job.bookId, bookTitle: job.bookTitle, page: job.page, testType: job.testType || '',
+    ...(job.aiFilled ? { aiFilled: job.aiFilled } : {}),
     mode: job.mode,
     answerKeyId: job.answerKeyId, answerKeyName: job.answerKeyName,
     result: job.result,
@@ -3021,8 +3190,6 @@ function openJobResult(id) {
   state.currentRecord = rec;
   state.currentResult = rec.result;
   document.getElementById('resultTitle').textContent = `${rec.studentName || '?'} 채점 결과`;
-  document.getElementById('resultMeta').textContent =
-    [rec.className, MODE_LABEL[rec.mode] || rec.mode, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
   renderGradingResult(rec.result, 'Result', rec);
   markResultSaved(!!getHistoryRecord(rec.id));
   showScreen('Result');
@@ -3048,7 +3215,7 @@ function jobStatusHtml(j) {
 }
 
 function jobRowHtml(j) {
-  const sub = [MODE_LABEL[j.mode] || j.mode, j.bookTitle, j.page, `사진 ${j.photoCount}장`].filter(Boolean).join(' · ');
+  const sub = [testLabel(j, true), `사진 ${j.photoCount}장`].filter(Boolean).join(' · ');
   let btns = '';
   if (j.status === 'done' && j.saved) btns = `<button class="btn btn-sm btn-g" onclick="openJobResult('${j.id}')">결과 보기</button>`;
   if (j.status === 'done' && !j.saved) btns = `<button class="btn btn-sm btn-g" onclick="retryJob('${j.id}')">다시 저장</button>
@@ -3150,7 +3317,7 @@ window.addEventListener('beforeunload', e => {
 
 // ── 채점 모드 ──
 // 저장값(book/habbang/atest)은 그대로 기록에 남긴다 — 화면 이름만 MODE_LABEL
-const MODE_LABEL = { book: '일반 교재', habbang: '하빵', atest: 'A-TEST' };
+const MODE_LABEL = { book: '일반 교재', habbang: '하빵', atest: '단어시험' };
 // 일반 채점 프롬프트(buildBookPrompt) 뒤에 덧붙이는 모드 블록. 절차·판독 규칙·JSON 스키마는 공통.
 const MODE_PROMPT_ADDON = {
   habbang: `
@@ -3222,7 +3389,7 @@ const COMPOSITION_BLOCK = `
 
 function buildBookPrompt(student, book, page, answerKeyText, photoCount) {
   const bookInfo = book ? `교재: ${book.title}${book.grade ? ' ('+book.grade+')' : ''}${book.publisher ? ' · '+book.publisher : ''}` : '';
-  const pageInfo = page ? `페이지: ${page}` : '';
+  const pageInfo = page ? `챕터·범위: ${page}` : '';
   const header = [bookInfo, pageInfo].filter(Boolean).join('\n');
 
   let keySection;
@@ -3316,9 +3483,18 @@ STEP D. B와 C를 대조해 ✓ / ✗ / △ 판정.
 ${keySection}
 ${COMPOSITION_BLOCK}
 
+【 자료 정보 】
+사진 상단이나 머리말에서 아래 두 가지를 찾아 meta 에 넣으세요.
+없으면 빈 문자열로 두세요. 추측하지 마세요.
+  chapter   : 단원·챕터 이름 (예: "수동태", "11강", "5과", "DAY 3-5")
+  testType  : 확인테스트 / 복습테스트 / 숙제 / 기타 중 하나.
+              시험지에 명시돼 있을 때만. 없으면 빈 문자열.
+예) "meta": {"chapter":"수동태","testType":"확인테스트"}
+
 【 응답 형식 — JSON만, 다른 설명 없이 】
 \`\`\`json
 {
+  "meta": {"chapter": "", "testType": ""},
   "total": 20,
   "score": 14,
   "steps": [
@@ -3564,6 +3740,7 @@ function renderGradingResult(result, screen = 'Result', rec = (screen === 'Resul
   const $r = k => root.querySelector(`[data-r="${k}"]`);
   result = result || {};
   $r('score').textContent = `${result.score || 0} / ${result.total || 0}`;
+  if (rec) $r('meta').textContent = [rec.className, testLabel(rec, true), fmtRecordTime(rec)].filter(Boolean).join(' · ');
 
   let html = '';
   const hasErr = (result.steps || []).some(st => (st.items || []).some(it => it.mark === 'err'));
@@ -3631,7 +3808,7 @@ function renderGradingResult(result, screen = 'Result', rec = (screen === 'Resul
   if (!html) {
     html = `<div class="empty"><div class="empty-ic">🤔</div>AI가 채점 결과를 구조화하지 못했어요<br><span style="font-size:11px">사진 품질을 확인하고 다시 시도해주세요</span></div>`;
   }
-  $r('body').innerHTML = html;
+  $r('body').innerHTML = infoEditHtml(screen, rec) + html;
 
   // 확인 필요
   const uncs = result.uncertainties || [];
@@ -3714,6 +3891,7 @@ function buildRecordFromGrading(result) {
     bookId: g.bookId,
     bookTitle: book?.title || '',
     page: g.page,
+    testType: g.testType || '',
     mode: g.mode,
     answerKeyId: g.answerKeyId,
     answerKeyName: (getKeys().find(k => k.id === g.answerKeyId) || {}).name
@@ -3955,7 +4133,7 @@ function todayRowHtml(h) {
   return `<div class="lst-row tap today-row" onclick="openHistoryDetail('${esc(h.id)}')">
     <span class="tr-name">${esc(h.studentName)}</span>
     <span class="tr-cls">${esc(h.className || '')}</span>
-    <span class="tr-book">${esc(h.bookTitle || '교재 없음')}</span>
+    <span class="tr-book">${esc(testLabel(h))}</span>
     <span class="badge g">${r.score || 0}/${r.total || 0}</span>
   </div>`;
 }
@@ -3965,7 +4143,7 @@ function historyRowHtml(h) {
   return `<div class="lst-row tap" onclick="openHistoryDetail('${esc(h.id)}')">
     <div class="lst-main">
       <div class="lst-name">${esc(h.studentName)} <span class="badge">${esc(h.className)}</span></div>
-      <div class="lst-sub">${esc(h.bookTitle || '교재 없음')} ${h.page ? '· '+esc(h.page) : ''} · ${esc(fmtRecordTime(h))}</div>
+      <div class="lst-sub">${esc(testLabel(h, true))} · ${esc(fmtRecordTime(h))}</div>
     </div>
     <div class="badge g">${r.score || 0}/${r.total || 0}</div>
   </div>`;
@@ -4018,8 +4196,6 @@ function renderHistoryDetail() {
   const root = document.getElementById('scrHistoryDetail');
   if (!rec) return;
   root.querySelector('[data-r="title"]').textContent = `${rec.studentName || '?'} 채점 결과`;
-  root.querySelector('[data-r="meta"]').textContent =
-    [rec.className, MODE_LABEL[rec.mode] || rec.mode, rec.bookTitle, rec.page, fmtRecordTime(rec)].filter(Boolean).join(' · ');
   renderGradingResult(rec.result, 'HistoryDetail', rec);
 }
 
