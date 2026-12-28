@@ -1314,8 +1314,10 @@ function buildSyncPayload() {
   };
 }
 
+// ⚠ itemTime·mergeList는 api/v2sync.js에도 같은 규칙으로 있다 — 고치면 양쪽을 같이 고칠 것
 function itemTime(x) {
-  return Number(x && (x.updatedAt || x.createdAt || x.savedAt)) || 0;
+  const v = x && (x.updatedAt || x.createdAt || x.savedAt);
+  return Number(v) || Date.parse(v) || 0;   // savedAt은 ISO 문자열
 }
 
 // 같은 id는 더 최근 것으로, 삭제 목록에 있으면 제외
