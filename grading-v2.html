@@ -710,10 +710,10 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
   <div class="card" id="cardPhoto" style="display:none">
     <div class="ch">
       <div>
-        <div class="ct">④ 답안지 사진 (최대 10장)</div>
+        <div class="ct">④ 답안지 사진 (최대 12장)</div>
         <div class="cd">학생이 푼 페이지를 그대로 촬영</div>
       </div>
-      <div class="badge" id="photoCount">0 / 10</div>
+      <div class="badge" id="photoCount">0 / 12</div>
     </div>
     <div class="cb">
       <!-- 2개 경로 분리: 촬영(capture) / 갤러리(capture 없음) -->
@@ -826,7 +826,7 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
   <div class="cam-strip" id="camStrip"></div>
   <div class="cam-hint">썸네일을 탭하면 삭제돼요</div>
   <div class="cam-bar">
-    <div class="badge" id="camCount">0 / 10</div>
+    <div class="badge" id="camCount">0 / 12</div>
     <button class="cam-shutter" onclick="camShoot()" aria-label="촬영"></button>
     <button class="btn btn-g btn-sm" onclick="camDone()">완료</button>
   </div>
@@ -1090,7 +1090,7 @@ const LS = {
 
 // Claude API — Vision
 const API_URL = 'https://api.anthropic.com/v1/messages';
-const API_MAX_TOKENS = 20000;  // 응답 잘림 방지 — 사진 10장이어도 영작 채점은 문항이 많다 (줄이지 말 것) (모델 출력 한도 128K)
+const API_MAX_TOKENS = 20000;  // 응답 잘림 방지 — 사진 12장이어도 영작 채점은 문항이 많다 (줄이지 말 것) (모델 출력 한도 128K)
 // 모델명은 설정에서 선택 (기존 /grading이 쓰던 키 그대로 공유)
 const API_MODELS = [
   { id: 'claude-opus-5-5',         label: 'Opus 5.5 (추천, 가장 정확)' },
@@ -2571,7 +2571,7 @@ function onAnswerKeyChange() {
 // 원본이 2000px 이하면 원본 유지 (단, 5MB 초과면 API가 거부하므로 재인코딩).
 const PHOTO_MAX_EDGE = 2000;
 const PHOTO_MAX_B64 = 5 * 1024 * 1024;
-const PHOTO_MAX = 10;            // 한 번 채점에 올릴 수 있는 사진 수 (업로드·촬영 공통)
+const PHOTO_MAX = 12;            // 한 번 채점에 올릴 수 있는 사진 수 (업로드·촬영 공통)
 const PHOTO_TOTAL_MAX_B64 = 30 * 1024 * 1024;   // API 요청 한도 32MB — 프롬프트 몫을 남긴다
 
 // 대기 화면의 예상 시간 (대략) — 기본 20초 + 장당 7초
@@ -2830,7 +2830,7 @@ function updateStepIndicator() {
 // 채점 대기열 — 폰 1대로 여러 학생을 연달아 넣는다
 //  · [AI 채점 시작] → 작업을 대기열에 넣고 바로 다음 학생 화면으로
 //  · 동시 실행 1건 (순차) — API 제한·폰 메모리
-//  · 사진을 든 작업(대기·채점 중·실패)은 최대 JOB_MAX건 — 사진 10장 × 3건이면 base64만 수십 MB
+//  · 사진을 든 작업(대기·채점 중·실패)은 최대 JOB_MAX건 — 사진 12장 × 3건이면 base64만 수십 MB
 //  · 학생·교재·정답표는 넣는 순간 작업에 복사 (프롬프트까지 완성해 둔다) — 다음 학생을 골라도 앞 작업은 그대로
 //  · 끝나면 바로 기록에 저장 (record id는 넣을 때 정해 둬서 다시 시도·다시 저장해도 한 건)
 // ══════════════════════════════════════════════════════════════
