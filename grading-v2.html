@@ -149,6 +149,9 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .today-more{display:block;margin:8px 0 0 auto;background:none;border:none;color:var(--g);
   font:inherit;font-size:12px;font-weight:600;padding:4px 2px;cursor:pointer}
 
+/* 제목이 길어도 점수 배지는 한 줄 */
+.ch>.badge{flex-shrink:0;white-space:nowrap}
+
 /* ── 칩 (시험 종류 · 반 필터) ── */
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{padding:8px 13px;border-radius:16px;font-size:12px;font-weight:600;
@@ -292,6 +295,8 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
 .q-row.rv-fixed{border-left:3px solid var(--g)}
 .q-exp{font-size:12px;color:var(--t0);margin-top:6px;margin-left:31px;line-height:1.55;
   padding:8px 10px;background:var(--b1);border-left:2px solid var(--warn);border-radius:0 6px 6px 0;white-space:pre-wrap}
+.rv-btn.q-ask{margin-left:auto;min-width:34px}
+.rv-btn.q-ask.on{border-color:var(--warn);color:var(--warn)}
 .q-row.rv-misgrade{border-left:3px solid var(--sky)}
 .score3{background:var(--b2);border:1px solid var(--bo);border-radius:var(--r);padding:8px 12px;margin-bottom:6px}
 .score3>div{display:flex;align-items:baseline;gap:10px;padding:3px 0}
@@ -3804,26 +3809,29 @@ function renderGradingResult(result, screen = 'Result', rec = (screen === 'Resul
       const rvBtns = mark === 'err' ? `<div class="rv-acts">
           <button class="rv-btn ${rv?.kind === 'fixed' ? 'on-fixed' : ''}" onclick="toggleReview('${screen}',${si},${ii},'fixed')">고쳐옴</button>
           <button class="rv-btn ${rv?.kind === 'misgrade' ? 'on-mis' : ''}" onclick="toggleReview('${screen}',${si},${ii},'misgrade')">채점오류</button>
+          ${rv?.kind === 'misgrade' ? '' : askBtnHtml(screen, rec, si, ii)}
         </div>` : '';
+      const exp = (mark === 'err' && rv?.kind !== 'misgrade') ? findExplain(rec, si, ii) : null;
 
       html += `<div class="q-row${rv ? ' rv-' + rv.kind : ''}">
         <div class="q-mark ${mark}">${markLabel}</div>
         <div class="q-body">
           <div class="q-line">${numLabel}${answerHtml}</div>
           ${it.note ? `<div class="q-note">${esc(it.note)}</div>` : ''}
-          ${(mark === 'err' && rv?.kind !== 'misgrade' && findExplain(rec, si, ii))
-              ? `<div class="q-exp">💬 ${esc(findExplain(rec, si, ii).text)}</div>` : ''}
+          ${exp && !explainFolded.has(explainKey(rec, si, ii)) ? `<div class="q-exp">💬 ${esc(exp.text)}</div>` : ''}
           ${rvBtns}
         </div>
       </div>`;
     });
   });
   // 설명 만들기 — 누를 때만 호출 (사진 없이 텍스트만)
-  if (explainTargets(result, rec).length) {
+  const expAll = explainTargets(result, rec);
+  if (expAll.length) {
     const busy = !!(explainBusy && rec && explainBusy === rec.id);
-    const has = !!(rec && Array.isArray(rec.explains) && rec.explains.length);
-    html += `<div class="sp"></div><button class="btn btn-o" onclick="makeExplains('${screen}')" ${busy ? 'disabled' : ''}>
-      ${busy ? '설명 만드는 중…' : (has ? '💬 설명 다시 만들기' : '💬 틀린 문항 설명 만들기')}</button>`;
+    const left = expAll.filter(t => !findExplain(rec, t.si, t.ii)).length;   // 이미 설명이 있는 문항은 건너뛴다
+    html += `<div class="sp"></div><button class="btn btn-o" data-explain-all onclick="makeExplains('${screen}')" ${busy || !left ? 'disabled' : ''}>
+      ${busy ? '설명 만드는 중…' : !left ? '💬 모든 틀린 문항에 설명이 있어요'
+        : left < expAll.length ? `💬 나머지 ${left}문항 설명 만들기` : '💬 틀린 문항 설명 만들기'}</button>`;
   }
   if (!html) {
     html = `<div class="empty"><div class="empty-ic">🤔</div>AI가 채점 결과를 구조화하지 못했어요<br><span style="font-size:11px">사진 품질을 확인하고 다시 시도해주세요</span></div>`;
@@ -3995,7 +4003,32 @@ function markResultSaved(saved) {
 // 틀린 문항 설명 — 텍스트만 보낸다 (사진 X). 버튼을 눌렀을 때만 호출.
 //  record.explains: [{ num, si, ii, text, at }]
 // ══════════════════════════════════════════════════════════════
-let explainBusy = null;   // 설명 생성 중인 record id
+let explainBusy = null;   // [전체 설명 만들기]가 도는 record id
+const explainKey = (rec, si, ii) => `${rec ? rec.id : ''}:${si}-${ii}`;
+const explainPending = new Set();   // 설명을 만드는 중인 문항 (문항별·전체 공통 — 같은 문항을 두 번 호출하지 않게)
+const explainFolded = new Set();    // 접어 둔 설명 (화면 표시만, 저장 안 함)
+
+function askBtnHtml(screen, rec, si, ii) {
+  const key = explainKey(rec, si, ii);
+  const busy = explainPending.has(key);
+  const open = !busy && !!findExplain(rec, si, ii) && !explainFolded.has(key);
+  return `<button class="rv-btn q-ask${open ? ' on' : ''}" data-ask="${si}-${ii}" onclick="askExplain('${screen}',${si},${ii})" title="이 문항 설명" aria-label="이 문항 설명" ${busy ? 'disabled' : ''}>${busy ? '<span class="job-spin">⚙</span>' : '?'}</button>`;
+}
+
+// 문항별 [?] — 설명이 있으면 펼치기/접기만, 없으면 그 문항 하나만 만든다
+function askExplain(screen, si, ii) {
+  const rec = getViewRecord(screen, true);
+  if (!rec) { showToast('기록을 찾을 수 없어요', 'err'); return; }
+  const key = explainKey(rec, si, ii);
+  if (explainPending.has(key)) return;
+  if (findExplain(rec, si, ii)) {
+    if (!explainFolded.delete(key)) explainFolded.add(key);
+    rerenderView(screen);
+    return;
+  }
+  const target = explainTargets(rec.result, rec).find(t => t.si === si && t.ii === ii);
+  if (target) return requestExplains(screen, rec, [target]);
+}
 
 function findExplain(rec, si, ii) {
   return (rec && Array.isArray(rec.explains)) ? rec.explains.find(x => x.si === si && x.ii === ii) || null : null;
@@ -4043,16 +4076,25 @@ function cleanExplainText(s) {
     .trim();
 }
 
+// 전체 버튼 — 설명이 없는 틀린 문항을 한 번에
 async function makeExplains(screen) {
   if (explainBusy) return;
-  const apiKey = getApiKey();
-  if (!apiKey) { showToast('설정에서 Claude API 키를 먼저 입력해주세요', 'err'); return; }
   const rec0 = getViewRecord(screen, true);
   if (!rec0) { showToast('기록을 찾을 수 없어요', 'err'); return; }
-  const targets = explainTargets(rec0.result, rec0);
-  if (!targets.length) { showToast('설명할 틀린 문항이 없어요', ''); return; }
-
+  const targets = explainTargets(rec0.result, rec0)
+    .filter(t => !findExplain(rec0, t.si, t.ii) && !explainPending.has(explainKey(rec0, t.si, t.ii)));
+  if (!targets.length) { showToast('새로 설명할 틀린 문항이 없어요', ''); return; }
   explainBusy = rec0.id;
+  try { await requestExplains(screen, rec0, targets, () => { explainBusy = null; }); }
+  finally { explainBusy = null; }
+}
+
+// targets 문항의 설명을 텍스트만 보내 만들고 저장한다. onEnd는 마지막으로 다시 그리기 직전에 부른다.
+async function requestExplains(screen, rec0, targets, onEnd) {
+  const apiKey = getApiKey();
+  if (!apiKey) { showToast('설정에서 Claude API 키를 먼저 입력해주세요', 'err'); return; }
+  const keys = targets.map(t => explainKey(rec0, t.si, t.ii));
+  keys.forEach(k => explainPending.add(k));
   const refresh = () => {
     if (screen === 'HistoryDetail' && state.detailId === rec0.id) renderHistoryDetail();
     if (screen === 'Result' && state.currentRecord && state.currentRecord.id === rec0.id) rerenderView('Result');
@@ -4093,7 +4135,8 @@ async function makeExplains(screen) {
     console.warn('[explain]', e);
     showToast('✗ 설명 만들기 실패: ' + (e.message || e), 'err');
   } finally {
-    explainBusy = null;
+    keys.forEach(k => explainPending.delete(k));
+    if (onEnd) onEnd();
     refresh();
   }
 }
