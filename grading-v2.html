@@ -154,6 +154,15 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .chip{padding:8px 13px;border-radius:16px;font-size:12px;font-weight:600;
   background:transparent;border:1px solid var(--bm);color:var(--t1)}
 .chip.on{background:var(--gl);border-color:var(--g);color:var(--g)}
+/* 오늘 목록 필터 */
+.today-title{display:flex;align-items:center;gap:8px}
+.today-title .icon-btn{width:30px;height:30px}
+.spinning{animation:spin 1s linear infinite}
+.today-filter{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.today-filter .chips{flex-wrap:nowrap;overflow-x:auto}
+.today-filter .chip{flex:0 0 auto}
+.today-filter input{padding:8px 12px}
+.today-n{font-size:12px;color:var(--t2)}
 /* 결과 화면의 시험 종류·챕터 (눌러서 수정) */
 .info-edit{display:flex;align-items:center;gap:8px;width:100%;margin-bottom:10px;padding:9px 12px;background:var(--b2);
   border:1px solid var(--bo);border-radius:var(--r);color:var(--t0);font:inherit;font-size:13px;text-align:left;cursor:pointer}
@@ -351,12 +360,18 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
   <!-- 빠른 시작 / 최근 기록 -->
   <div class="card">
     <div class="ch">
-      <div>
+      <div class="today-title">
         <div class="ct" id="todayTitle">오늘 채점</div>
+        <button class="icon-btn" id="btnRefresh" onclick="refreshToday()" title="다른 기기 기록 받아오기" aria-label="새로고침">↻</button>
       </div>
       <button class="btn btn-o btn-sm" onclick="showAllHistory()">전체 보기</button>
     </div>
     <div class="cb">
+      <div class="today-filter" id="todayFilter" style="display:none">
+        <div class="chips" id="todayChips"></div>
+        <input type="search" id="todaySearch" placeholder="학생 이름 검색" autocomplete="off" oninput="renderTodayHistory()">
+        <div class="today-n" id="todayCount" style="display:none"></div>
+      </div>
       <div id="todayHistory">
         <div class="empty">
           <div class="empty-ic">🌱</div>
@@ -1384,6 +1399,7 @@ async function pushSync(loud) {
 }
 
 // 받아서 병합하고, 합친 결과를 다시 올린다
+// 성공하면 { received: 새로 받았거나 더 최신으로 바뀐 채점 기록 수, trimmed }, 실패하면 { error }, 안 돌았으면 undefined
 async function fullSync(loud) {
   if (syncing) return;
   const code = getAcademyCode();
@@ -1395,8 +1411,10 @@ async function fullSync(loud) {
   setSyncStatus('동기화 중…');
   try {
     const got = await syncCall('pull');
+    const before = new Map(getLS(LS.history, []).filter(Boolean).map(h => [h.id, itemTime(h)]));
     if (got.data) applyRemote(got.data);
     const trimmed = lastHistTrim;   // applyRemote의 마지막 setLS가 채점 기록
+    const received = getLS(LS.history, []).filter(h => h && (!before.has(h.id) || itemTime(h) > before.get(h.id))).length;
     const r = await syncCall('push', buildSyncPayload());
     setLS(LS.syncAt, Date.now());
     setSyncStatus('');
@@ -1411,10 +1429,12 @@ async function fullSync(loud) {
       const n = getKeys().length;
       showToast(`✓ 동기화 완료 (정답표 ${n}개, ${Math.round((r.bytes||0)/1024)}KB)`, 'ok');
     }
+    return { received, trimmed };
   } catch (e) {
     console.warn('[sync full]', e);
     setSyncStatus('동기화 실패');
     if (loud) showToast('✗ 동기화 실패: ' + e.message, 'err');
+    return { error: e.message || String(e) };
   } finally {
     syncing = false;
   }
@@ -4112,14 +4132,69 @@ function toggleTodayMore() {
   renderTodayHistory();
 }
 
+// 반 필터: null = 전체, 아니면 반 이름 (''는 반 없는 기록)
+let todayClass = null;
+
+function pickTodayClass(btn) {
+  todayClass = btn.dataset.all ? null : btn.dataset.cls;
+  renderTodayHistory();
+}
+
+// 오늘 기록에 있는 반만 칩으로
+function renderTodayFilter(todays) {
+  document.getElementById('todayFilter').style.display = todays.length ? '' : 'none';
+  const names = Array.from(new Set(todays.map(h => h.className || ''))).sort((a, b) => a.localeCompare(b, 'ko'));
+  if (todayClass !== null && !names.includes(todayClass)) todayClass = null;
+  document.getElementById('todayChips').innerHTML =
+    `<button class="chip${todayClass === null ? ' on' : ''}" data-all="1" onclick="pickTodayClass(this)">전체</button>`
+    + names.map(n => `<button class="chip${todayClass === n ? ' on' : ''}" data-cls="${esc(n)}" onclick="pickTodayClass(this)">${esc(n || '반 없음')}</button>`).join('');
+}
+
+// [↻] 다른 기기 기록 바로 받아오기
+let refreshingToday = false;
+async function refreshToday() {
+  if (refreshingToday) return;
+  if (!getAcademyCode()) { showToast('먼저 설정에서 학원 코드를 입력해주세요', 'err'); return; }
+  refreshingToday = true;
+  const btn = document.getElementById('btnRefresh');
+  btn.classList.add('spinning');
+  try {
+    // 자동 동기화가 돌고 있으면 끝난 뒤에 돌린다 (fullSync는 겹치면 그냥 돌아온다)
+    for (let i = 0; syncing && i < 75; i++) await new Promise(r => setTimeout(r, 200));
+    const r = await fullSync(false);
+    if (!r) showToast('다른 동기화가 진행 중이에요. 잠시 후 다시 눌러주세요', 'err');
+    else if (r.error) showToast('✗ 받아오기 실패: ' + r.error, 'err');
+    else if (!r.trimmed) showToast(`✓ ${r.received}건 받아옴`, 'ok');   // 정리 토스트가 떴으면 덮어쓰지 않는다
+  } finally {
+    refreshingToday = false;
+    btn.classList.remove('spinning');
+    updateHomeStats();
+    renderTodayHistory();
+  }
+}
+
 function renderTodayHistory() {
   const history = getLS(LS.history, []);
   // 기본 5건만 한 줄씩, 나머지는 [+ N건 더]로 펼친다 (기록이 사라진 걸로 보이지 않게 남은 건수 표시)
   const todays = sortHistDesc(history.filter(isTodayRecord));
   const el = document.getElementById('todayHistory');
   document.getElementById('todayTitle').textContent = todays.length ? `오늘 채점 ${todays.length}건` : '오늘 채점';
+  renderTodayFilter(todays);
   if (!todays.length) {
     el.innerHTML = `<div class="empty"><div class="empty-ic">🌱</div>아직 오늘 채점한 기록이 없어요</div>`;
+    return;
+  }
+  // 한글 입력 중 끝에 남는 낱자(김ㅎ)는 빼고 찾는다 — 치는 동안 목록이 비었다 찼다 하지 않게
+  const q = document.getElementById('todaySearch').value.trim().toLowerCase().replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, '');
+  const filtered = todayClass !== null || !!q;
+  const cnt = document.getElementById('todayCount');
+  cnt.style.display = filtered ? '' : 'none';
+  if (filtered) {   // 걸렀을 때는 접지 않고 전부 보여준다
+    const list = todays.filter(h => (todayClass === null || (h.className || '') === todayClass)
+      && (!q || String(h.studentName || '').toLowerCase().includes(q)));
+    cnt.textContent = `${todays.length}건 중 ${list.length}건`;
+    el.innerHTML = list.length ? '<div class="lst">' + list.map(todayRowHtml).join('') + '</div>'
+      : `<div class="empty">조건에 맞는 기록이 없어요</div>`;
     return;
   }
   const rest = todays.length - TODAY_PREVIEW;
