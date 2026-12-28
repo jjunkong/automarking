@@ -34,6 +34,8 @@ if (location.search.includes('debug=1') || localStorage.getItem('kkj_debug') ===
 }
 html{font-family:var(--f);background:var(--b0);color:var(--t0);height:100%;-webkit-text-size-adjust:100%}
 body{min-height:100vh;max-width:720px;margin:0 auto;background:var(--b0);padding-bottom:40px}
+/* 당겨서 새로고침 막기 — none이 아니라 contain (안쪽 목록 스크롤은 그대로) */
+html,body{overscroll-behavior-y:contain}
 ::-webkit-scrollbar{width:4px}
 ::-webkit-scrollbar-thumb{background:#333;border-radius:2px}
 button{font-family:var(--f);cursor:pointer}
@@ -3341,6 +3343,28 @@ function stopJobTicker() {
 window.addEventListener('beforeunload', e => {
   if (state.jobs.some(jobPending)) { e.preventDefault(); e.returnValue = ''; }
 });
+
+// 당겨서 새로고침 2차 방어 — CSS(overscroll-behavior)가 안 먹는 기기용.
+// 잃을 것(끝나지 않은 채점·올린 사진)이 있을 때만, 더 올라갈 곳이 없는데 아래로 당기는 손짓만 막는다.
+const pullWouldLose = () => state.jobs.some(jobPending) || state.grading.photos.length > 0 || photoBusy > 0;
+
+let pullX = 0, pullY = 0;
+document.addEventListener('touchstart', e => {
+  pullX = e.touches[0].clientX; pullY = e.touches[0].clientY;
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  const t = e.touches[0];
+  const dx = t.clientX - pullX, dy = t.clientY - pullY;
+  pullX = t.clientX; pullY = t.clientY;
+  if (!e.cancelable || e.touches.length > 1) return;          // 이미 스크롤 중이거나 확대 손짓
+  if (dy <= 0 || Math.abs(dx) > dy || !pullWouldLose()) return;
+  if (window.scrollY > 0 || (window.visualViewport && window.visualViewport.offsetTop > 0)) return;
+  // 손가락 아래 안쪽 목록이 아직 위로 스크롤될 수 있으면 그대로 둔다
+  for (let el = e.target; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el.scrollTop > 0) return;
+  }
+  e.preventDefault();
+}, { passive: false });
 
 // ── 채점 모드 ──
 // 저장값(book/habbang/atest)은 그대로 기록에 남긴다 — 화면 이름만 MODE_LABEL
