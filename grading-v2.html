@@ -140,6 +140,14 @@ label{display:block;font-size:10px;font-weight:700;color:var(--t2);
 .lst-main{flex:1;min-width:0}
 .lst-name{font-size:13px;font-weight:600}
 .lst-sub{font-size:10px;color:var(--t2);margin-top:2px}
+/* 홈 "오늘 채점" — 한 줄 요약 행 (이름 · 반 · 교재 · 점수) */
+.lst-row.today-row{display:grid;grid-template-columns:minmax(0,5em) minmax(0,4.5em) minmax(0,1fr) auto;
+  gap:8px;padding:8px 12px;font-size:13px}
+.today-row>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.today-row .tr-name{font-weight:600}
+.today-row .tr-cls,.today-row .tr-book{color:var(--t2);font-size:12px}
+.today-more{display:block;margin:8px 0 0 auto;background:none;border:none;color:var(--g);
+  font:inherit;font-size:12px;font-weight:600;padding:4px 2px;cursor:pointer}
 
 /* ── PHOTO GRID ── */
 .photo-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
@@ -334,18 +342,16 @@ select.key-auto{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
     <div class="ch">
       <div>
         <div class="ct" id="todayTitle">오늘 채점</div>
-        <div class="cd">최근 완료된 채점 · 최신순</div>
       </div>
+      <button class="btn btn-o btn-sm" onclick="showAllHistory()">전체 보기</button>
     </div>
     <div class="cb">
-      <div id="todayHistory" style="max-height:420px;overflow-y:auto;-webkit-overflow-scrolling:touch">
+      <div id="todayHistory">
         <div class="empty">
           <div class="empty-ic">🌱</div>
           아직 오늘 채점한 기록이 없어요
         </div>
       </div>
-      <div class="sp"></div>
-      <button class="btn btn-o btn-sm" onclick="showAllHistory()">전체 기록 보기</button>
     </div>
   </div>
 
@@ -3920,9 +3926,17 @@ function updateHomeStats() {
   document.getElementById('statBooks').textContent = getBooks().length;
 }
 
+const TODAY_PREVIEW = 5;
+let todayExpanded = false;   // [+ N건 더]로 펼친 상태 (세션 동안 유지)
+
+function toggleTodayMore() {
+  todayExpanded = !todayExpanded;
+  renderTodayHistory();
+}
+
 function renderTodayHistory() {
   const history = getLS(LS.history, []);
-  // 오늘 기록은 전부 보여준다 (잘리면 기록이 사라진 걸로 보인다) — 영역 안에서 세로 스크롤
+  // 기본 5건만 한 줄씩, 나머지는 [+ N건 더]로 펼친다 (기록이 사라진 걸로 보이지 않게 남은 건수 표시)
   const todays = sortHistDesc(history.filter(isTodayRecord));
   const el = document.getElementById('todayHistory');
   document.getElementById('todayTitle').textContent = todays.length ? `오늘 채점 ${todays.length}건` : '오늘 채점';
@@ -3930,7 +3944,20 @@ function renderTodayHistory() {
     el.innerHTML = `<div class="empty"><div class="empty-ic">🌱</div>아직 오늘 채점한 기록이 없어요</div>`;
     return;
   }
-  el.innerHTML = '<div class="lst">' + todays.map(historyRowHtml).join('') + '</div>';
+  const rest = todays.length - TODAY_PREVIEW;
+  const shown = (rest > 0 && !todayExpanded) ? todays.slice(0, TODAY_PREVIEW) : todays;
+  el.innerHTML = '<div class="lst">' + shown.map(todayRowHtml).join('') + '</div>'
+    + (rest > 0 ? `<button class="today-more" onclick="toggleTodayMore()">${todayExpanded ? '접기' : `+ ${rest}건 더`}</button>` : '');
+}
+
+function todayRowHtml(h) {
+  const r = h.result || {};
+  return `<div class="lst-row tap today-row" onclick="openHistoryDetail('${esc(h.id)}')">
+    <span class="tr-name">${esc(h.studentName)}</span>
+    <span class="tr-cls">${esc(h.className || '')}</span>
+    <span class="tr-book">${esc(h.bookTitle || '교재 없음')}</span>
+    <span class="badge g">${r.score || 0}/${r.total || 0}</span>
+  </div>`;
 }
 
 function historyRowHtml(h) {
